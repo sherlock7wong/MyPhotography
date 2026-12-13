@@ -97,7 +97,8 @@ function createServer(options = {}) {
     if (/^\/cityhuman(?:\/index\.html)?\/?$/i.test(pathname)) return send(response, 302, "", "text/plain; charset=utf-8", { Location:"/photography/index.html?category=city-humanity", "Cache-Control":"no-store" });
     if (/^\/adminlogin(?:\/index\.html)?\/?$/i.test(pathname)) return send(response, 302, "", "text/plain; charset=utf-8", { Location:`/admin/index.html${search}` });
     const rootHome = pathname === "/";
-    const segments = (rootHome ? "/Home/index.html" : pathname).split("/").filter(Boolean);
+    const assetPath = rootHome ? "/Home/index.html" : pathname === "/Project/detail" ? "/Project/detail.html" : pathname;
+    const segments = assetPath.split("/").filter(Boolean);
     if (!publicRoots.has(segments[0]) || segments.some(part => part.startsWith(".") || /^(?:tests?|测试(?:_|$)|__tests__|node_modules|docs?|documents?|文档(?:_|$)|40_|90_|99_)/i.test(part))) throw failure(403, "此路径不属于网站公开内容。");
     if (segments[0] === "Image" && segments.slice(1).join("/") !== "contact.png") throw failure(403, "此素材不属于网站公开内容。");
     if (segments[0] === "AdminLogin" && segments[1] !== "assets") throw failure(403, "此路径不属于网站公开内容。");
@@ -115,18 +116,27 @@ function createServer(options = {}) {
     const [realSource, realRoot, realFile] = await Promise.all([fs.realpath(sourceDir), fs.realpath(root), fs.realpath(filename)]);
     if (realRoot === realSource || !within(realSource, realRoot) || !within(realRoot, realFile)) throw failure(403, "此路径不允许访问。");
     const bytes = await fs.readFile(realFile);
-    const headers = pathname.startsWith("/admin") ? { "X-Frame-Options":"DENY" } : {};
-    if (request.method === "HEAD") return send(response, 200, "", contentTypes[extension], headers);
+    const headers = pathname.startsWith("/admin") ? { "X-Frame-Options":"DENY", "X-Robots-Tag":"noindex, nofollow" } : {};
+    if (request.method === "HEAD" && extension !== ".html") return send(response, 200, "", contentTypes[extension], headers);
     let output = bytes;
+    let status = 200;
     if (extension === ".html") {
       output = injectServerMode(bytes.toString("utf8"), rootHome);
       const route = seo.routePage(pathname, search);
       if (route) {
         const { state } = await store.read();
-        output = seo.injectHtml(output, seo.resolve(publicProjection(state), route.page, { baseUrl:new URL(pathname + search, "http://" + request.headers.host).href, categoryId:route.categoryId, fallback:seo.readHtmlMetadata(output) }));
+        const metadata = seo.resolve(publicProjection(state), route.page, {
+          baseUrl: new URL(pathname + search, "http://" + request.headers.host).href,
+          categoryId: route.categoryId,
+          projectDetail: route.projectDetail,
+          projectId: route.projectId,
+          fallback: seo.readHtmlMetadata(output)
+        });
+        if (metadata.notFound) { status = 404; headers["X-Robots-Tag"] = "noindex, follow"; }
+        output = seo.injectHtml(output, metadata);
       }
     }
-    return send(response, 200, output, contentTypes[extension], headers);
+    return send(response, status, request.method === "HEAD" ? "" : output, contentTypes[extension], headers);
   }
   const server = http.createServer(async (request, response) => {
     try {
@@ -193,10 +203,13 @@ function createServer(options = {}) {
       }
       if (pathname === "/api/contact" && method === "POST") {
         const input = await jsonBody(request, 20000);
+        const requestId = input?.clientRequestId;
+        if (requestId !== undefined && (typeof requestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId))) throw failure(400, "留言提交编号格式不正确。");
         const name = String(input?.name || "").trim(); const email = String(input?.email || "").trim(); const message = String(input?.message || "").trim(); const projectType = String(input?.projectType || "other").trim();
         if (!name || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || message.length < 12 || message.length > 5000 || projectType.length > 100) throw failure(400, "请检查姓名、邮箱与留言字数；留言须为 12 至 5000 字符。");
         const now = new Date().toISOString(); const record = { id:randomUUID(), name, email, message, projectType, status:"unread", createdAt:now, submittedAt:now, userAgent:String(request.headers["user-agent"] || "").slice(0,300), internalNotes:"" };
-        await store.addMessage(record); return send(response, 201, { received:true, id:record.id });
+        const { id, duplicate } = await store.addMessage(record, requestId?.toLowerCase());
+        return send(response, duplicate ? 200 : 201, { received:true, id, duplicate });
       }
       if (pathname.startsWith("/api/")) throw failure(404, "接口不存在。");
       if (pathname.startsWith("/media/")) {
@@ -210,7 +223,8 @@ function createServer(options = {}) {
       if (response.headersSent || response.destroyed) return;
       const status = Number.isInteger(error.status) ? error.status : 503;
       const statistics = String(request.url || "").startsWith("/api/admin/analytics") || String(request.url || "").startsWith("/api/analytics/");
-      send(response, status, { ...(statistics ? { available:false } : {}), error:error.status ? error.message : "本地文件暂时无法读取或保存，请检查目录权限和可用空间；请保留草稿后重试。" });
+      const contactCode = status && typeof error.code === "string" && error.code.startsWith("CONTACT_") ? { code: error.code } : {};
+      send(response, status, { ...contactCode, ...(statistics ? { available:false } : {}), error:error.status ? error.message : "本地文件暂时无法读取或保存，请检查目录权限和可用空间；请保留草稿后重试。" });
     }
   });
   server.requestTimeout = 30000; server.headersTimeout = 15000; server.keepAliveTimeout = 5000;

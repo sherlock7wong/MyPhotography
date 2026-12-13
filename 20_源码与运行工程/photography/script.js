@@ -865,6 +865,28 @@
   const cmsRender = window.cmsRender;
   const cmsHydrated = hydrateCmsPhotography(cmsData);
 
+  function loadSizedPhoto(image, photo, thumbnailOnly = false) {
+    const display = typeof photo === "string" ? photo : photo.image;
+    const thumbnail = window.cmsStore.thumbnailFor(photo) || display;
+    const bounds = image.getBoundingClientRect();
+    const density = Math.max(window.devicePixelRatio || 1, 1);
+    const small = bounds.width > 0 && Math.max(bounds.width, bounds.height) * density <= 400;
+    const source = thumbnailOnly || small ? thumbnail : display;
+    const visible = bounds.width > 0 && bounds.height > 0 && bounds.bottom > 0
+      && bounds.top < window.innerHeight && bounds.right > 0 && bounds.left < window.innerWidth;
+    window.cmsStore.loadPhoto(image, source, {
+      lazy: true,
+      priority: visible ? "high" : "low",
+      fallback: source !== display ? display : ""
+    });
+  }
+
+  function loadCategoryPreviews(categories) {
+    document.querySelectorAll(".category-card img").forEach((image, index) => {
+      loadSizedPhoto(image, categories[index]?.coverImage || cmsRender.defaultImage);
+    });
+  }
+
   function hydrateCmsPhotography(data) {
     if (!data || !cmsRender) {
       return { categoryFilters: [], categoryDefinitions: [], pageTitle: "", updated: "", location: "" };
@@ -926,6 +948,7 @@
         date: photo.date || String(photo.year || ""),
         location: photo.location || data.settings?.globalInfo?.defaultLocation || "",
         image: photo.image || cmsRender.defaultImage,
+        thumbnail: window.cmsStore.thumbnailFor(photo) || photo.image || cmsRender.defaultImage,
         alt: photo.altText || photo.title || "Photography archive image",
         description: photo.description || "",
         camera: photo.camera || "-",
@@ -935,6 +958,7 @@
         iso: photo.iso || "-",
         featured: Boolean(photo.featured),
         time: photo.time || "", place:photo.place || photo.location || "", film:photo.film || "",
+        ratio: photo.width > 0 && photo.height > 0 ? Number(photo.width) / Number(photo.height) : 0,
         layout: photo.layout || "normal"
       };
     });
@@ -956,7 +980,6 @@
           return `
             <button class="category-card" type="button" data-filter-shortcut="${cmsRender.escapeAttr(slug)}">
               <img
-                src="${cmsRender.escapeAttr(category.coverImage || cmsRender.defaultImage)}"
                 alt="${cmsRender.escapeAttr(category.coverAlt || `${category.name || "Photography"} collection preview`)}"
                 width="287"
                 height="218"
@@ -971,6 +994,7 @@
           `;
         })
         .join("");
+      loadCategoryPreviews(categories);
     }
 
     return {
@@ -987,9 +1011,17 @@
   }
 
   const viewSettings = window.cmsStore?.getPublicData()?.settings?.photographyView || {};
-  let rememberedFavorites=[];
-  try { rememberedFavorites=JSON.parse(localStorage.getItem("wong.photography.favorites") || "[]"); } catch (_) {}
-  if (!Array.isArray(rememberedFavorites)) rememberedFavorites=[];
+  const favoritesKey = "wong.photography.favorites";
+  let favoritesWritable = !window.cmsStore?.isDraftPreview;
+  function loadFavorites() {
+    if (!favoritesWritable) return null;
+    try {
+      const saved = JSON.parse(localStorage.getItem(favoritesKey) || "[]");
+      return Array.isArray(saved) ? new Set(saved) : new Set();
+    } catch (_) {
+      return null;
+    }
+  }
   const state = {
     pageMode: "archive",
     categorySlug: "",
@@ -997,9 +1029,10 @@
     view: viewSettings.defaultView === "list" ? "list" : "grid",
     page: 1,
     activeId: cmsData?.settings?.photographyView?.defaultPhotoIds?.overview || "coastline",
-    favoriteIds: new Set(rememberedFavorites)
+    favoriteIds: loadFavorites() || new Set()
   };
-  let galleryRefreshFrame = 0;
+  let galleryLayoutFrame = 0;
+  let syncExplorer;
   let shouldRevealActivePage = true;
 
   const galleryGrid = document.querySelector("[data-gallery-grid]");
@@ -1015,8 +1048,29 @@
   const archiveLocation = document.querySelector("[data-archive-location]");
   const pagination = document.querySelector("[data-gallery-pagination]");
   const categoryGrid = document.querySelector(".category-grid");
+  const categorySection = categoryGrid.closest(".category-section");
+  const categoryPicker = document.querySelector("[data-category-picker]");
+  const archiveToggle = document.querySelector("[data-archive-toggle]");
+  const archiveNotes = document.querySelector("#archive-notes");
+  const categoryButtons = [...categorySection.querySelectorAll("[data-filter-shortcut]")];
+  categoryPicker.add(new Option("Categories", ""));
+  for (const button of categoryGrid.querySelectorAll("[data-filter-shortcut]")) {
+    categoryPicker.add(new Option(button.querySelector("strong").textContent, button.dataset.filterShortcut));
+  }
   const sortSelect = document.querySelector("[data-sort]");
   const viewButtons = Array.from(document.querySelectorAll("[data-view]"));
+  const lightTableRoot = document.querySelector("[data-light-table]");
+  const galleryLayout = galleryGrid.closest(".gallery-layout");
+  const lightTable = window.wongLightTable(lightTableRoot, {
+    loadPhoto: (image, photo) => loadSizedPhoto(image, photo, true),
+    loadFullPhoto: (image, photo) => window.cmsStore.loadPhoto(image, photo.image, { lazy: false, priority: "high" }),
+    favoritesEnabled: viewSettings.favoritesEnabled !== false,
+    lightboxEnabled: cmsData?.settings?.effects?.lightbox !== false,
+    getFavorite: id => state.favoriteIds.has(id),
+    onToggleFavorite: toggleFavorite,
+    onExit: () => switchGalleryView(lastGalleryView, true)
+  });
+  let lastGalleryView = state.view;
   const featuredPrev = document.querySelector("[data-featured-prev]");
   const featuredNext = document.querySelector("[data-featured-next]");
   const focusFeatured = document.querySelector("[data-focus-featured]");
@@ -1024,6 +1078,63 @@
   const photoNext = document.querySelector("[data-photo-next]");
   const detailStar = document.querySelector("[data-detail-star]");
   const revealSections = Array.from(document.querySelectorAll(".reveal-section"));
+  const compactDetails = window.matchMedia("(max-width: 980px)");
+  let detailExpanded = false;
+  let detailReturn = null;
+  let restoringHistory = false;
+  let lastRouteKey = "";
+  const detailHistoryKey = "wongPhotographyDetail";
+
+  function currentCategoryKey() {
+    return isPortraitMode() ? "portrait" : isLandscapeMode() ? "landscape" : isPersonalMode() ? "personal" : isCategoryMode() ? state.categorySlug : "";
+  }
+  function routeState() {
+    const next = { ...history.state, wongPhotography: { category: currentCategoryKey(), page: state.page, sort: state.sort, view: state.view } };
+    delete next[detailHistoryKey];
+    return next;
+  }
+  function writeGalleryUrl(replace = false) {
+    const url = new URL(location.href), category = currentCategoryKey();
+    if (category) url.searchParams.set("category", category); else url.searchParams.delete("category");
+    if (state.page > 1) url.searchParams.set("page", String(state.page)); else url.searchParams.delete("page");
+    if (state.view === "table") {
+      url.searchParams.set("view", "table");
+      url.searchParams.delete("page");
+    } else url.searchParams.delete("view");
+    url.hash = "";
+    history[replace || url.href === location.href ? "replaceState" : "pushState"](routeState(), "", url);
+    lastRouteKey = category + "|" + state.page;
+  }
+  function resetDetailPreview() {
+    detailExpanded = false;
+    detailReturn = null;
+    detailPanel.hidden = true;
+  }
+  function closeDetail({ navigate = true, restore = true } = {}) {
+    if (navigate && compactDetails.matches && history.state?.[detailHistoryKey]) { history.back(); return; }
+    const origin = detailReturn;
+    detailExpanded = false; detailPanel.hidden = true;
+    detailReturn = null;
+    galleryGrid.querySelectorAll('.photo-card[aria-expanded="true"]').forEach(card => card.setAttribute("aria-expanded", "false"));
+    if (!restore) return;
+    const selector = origin?.kind === "featured" ? '[data-featured-id="' + CSS.escape(origin.id) + '"]' : '.photo-card[data-photo-id="' + CSS.escape(origin?.id || state.activeId || "") + '"]';
+    const target = document.querySelector(selector) || galleryGrid.querySelector('.photo-card[aria-current="true"]') || galleryGrid;
+    if (origin && document.querySelector(selector)) window.scrollTo({ left: origin.x, top: origin.y, behavior: "instant" });
+    else target.scrollIntoView({ block: "nearest", behavior: "instant" });
+    target.focus({ preventScroll: true });
+  }
+  function photoDescriptionText(value) {
+    return String(value || "").replace(/\r\n?/g, "\n")
+      .replace(/^\s{0,3}#{1,6}[ \t]+/gm, "")
+      .replace(/^\s*```[^\n]*$/gm, "")
+      .replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, "$1 ($2)")
+      .replace(/(\*\*|__)([^\n]+?)\1/g, "$2")
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s.,!?;:)])/g, "$1$2")
+      .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s.,!?;:)])/g, "$1$2")
+      .replace(/`([^`\n]+)`/g, "$1")
+      .replace(/^\s{0,3}>[ \t]?/gm, "")
+      .replace(/^\s*[-*+][ \t]+/gm, "• ").trim();
+  }
 
   function isPortraitMode() {
     return state.pageMode === "portrait";
@@ -1067,62 +1178,25 @@
     return photos;
   }
 
-  function enterPortraitMode() {
-    state.page = 1;
-    shouldRevealActivePage = true;
-    state.pageMode = "portrait";
-    state.view = "grid";
-    state.activeId = cmsData?.settings?.photographyView?.defaultPhotoIds?.portrait || portraitPhotos[0]?.id;
-    render();
-    window.scrollTo({ top: 0, behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth" });
-  }
-
-  function enterLandscapeMode() {
-    state.page = 1;
-    shouldRevealActivePage = true;
-    state.pageMode = "landscape";
-    state.view = "grid";
-    state.activeId = cmsData?.settings?.photographyView?.defaultPhotoIds?.landscape || landscapePhotos[0]?.id;
-    render();
-    window.scrollTo({ top: 0, behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth" });
-  }
-
-  function enterPersonalMode() {
-    state.page = 1;
-    shouldRevealActivePage = true;
-    state.pageMode = "personal";
-    state.view = "grid";
-    state.activeId = cmsData?.settings?.photographyView?.defaultPhotoIds?.personal || personalPhotos[0]?.id;
-    render();
-    window.scrollTo({ top: 0, behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth" });
-  }
-
-  function enterCategoryMode(slug) {
-    if (slug === "portrait") {
-      enterPortraitMode();
-      return;
-    }
-
-    if (slug === "landscape") {
-      enterLandscapeMode();
-      return;
-    }
-
-    if (slug === "personal") {
-      enterPersonalMode();
-      return;
-    }
-
-    state.pageMode = "category";
-    state.page = 1;
-    shouldRevealActivePage = true;
-    state.categorySlug = slug;
-    state.view = "grid";
-    const categoryPhotos = getSourcePhotos();
-    state.activeId = categoryPhotos[0]?.id || null;
-    detailPanel.hidden = categoryPhotos.length === 0;
-    render();
-    window.scrollTo({ top: 0, behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth" });
+  function enterCategoryMode(slug, { historyMode = "push", pageNumber = 1, scroll = true, view, sort, afterRender } = {}) {
+    if (historyMode === "push") history.replaceState(routeState(), "", location.href);
+    state.pageMode = ["portrait", "landscape", "personal"].includes(slug) ? slug : slug ? "category" : "archive";
+    state.categorySlug = slug || "";
+    if (["grid", "list", "table"].includes(view)) state.view = view;
+    if (["latest", "oldest", "title"].includes(sort)) state.sort = sort;
+    renderPageShell();
+    const categoryPhotos = getSourcePhotos(), pages = getGalleryPages();
+    const requestedPage = Number.isSafeInteger(Number(pageNumber)) && Number(pageNumber) > 0 ? Number(pageNumber) : 1;
+    state.page = Math.max(1, Math.min(pages.length || 1, requestedPage));
+    const defaultId = cmsData?.settings?.photographyView?.defaultPhotoIds?.[slug || "overview"];
+    state.activeId = state.page === 1 && categoryPhotos.some(photo => photo.id === defaultId) ? defaultId : pages[state.page - 1]?.[0]?.id || categoryPhotos[0]?.id || null;
+    shouldRevealActivePage = false;
+    resetDetailPreview();
+    render(afterRender);
+    if (historyMode !== "none") writeGalleryUrl(historyMode === "replace");
+    else lastRouteKey = currentCategoryKey() + "|" + state.page;
+    if (scroll && state.view === "table") requestAnimationFrame(() => lightTable.focus());
+    else if (scroll) window.scrollTo({ top: 0, behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth" });
   }
 
   function renderCategoryShell() {
@@ -1148,8 +1222,8 @@
     rail.querySelector("strong").textContent = number;
 
     const coverImage = document.querySelector(".portrait-cover img");
-    coverImage.src = category?.heroImage || category?.coverImage || firstPhoto?.image || cmsRender?.defaultImage || "../Home/assets/personal.png";
     coverImage.alt = category?.heroAlt || category?.coverAlt || firstPhoto?.alt || title + " collection cover";
+    window.cmsStore.loadPhoto(coverImage, category?.heroImage || category?.coverImage || firstPhoto?.image || cmsRender?.defaultImage || "../Home/assets/personal.png", { lazy: true, priority: "high" });
     const caption = [
       ["Year", firstPhoto?.year || "-"],
       ["Location", firstPhoto?.location || cmsHydrated.location || "-"],
@@ -1174,7 +1248,6 @@
     const category = isCategoryMode();
     const collection = isCollectionMode();
     const title = portrait ? "Portrait" : landscape ? "Landscape" : personal ? "Personal" : "Photography";
-    const coverImage = document.querySelector(".portrait-cover img");
     const coverCaption = document.querySelector(".portrait-cover figcaption");
     const rail = document.querySelector(".portrait-rail");
     const railLabel = document.querySelector(".portrait-rail p");
@@ -1255,15 +1328,6 @@
       railNo.textContent = portrait ? "04" : landscape ? "05" : personal ? "07" : "";
     }
 
-    if (coverImage) {
-      coverImage.src = landscape ? "../Home/assets/landscape.png" : personal ? "../Home/assets/personal.png" : "../Project/assets/project-seen-silence.png";
-      coverImage.alt = landscape
-        ? "Landscape collection cover with mountains and a lake under soft cloudy light"
-        : personal
-          ? "Personal collection cover with quiet daily light"
-          : "Portrait collection cover in soft natural window light";
-    }
-
     if (coverCaption) {
       coverCaption.innerHTML = landscape
         ? "<span><b>Place</b> New Zealand, South Island</span><span><b>Year</b> 2024</span><span><b>Season</b> Autumn</span><span><b>Light</b> Soft Light</span>"
@@ -1299,26 +1363,52 @@
     return index >= 0 ? index : 0;
   }
 
-  function setActivePhoto(photoId, shouldFocusDetail, shouldFocusCard = false) {
+  function setActivePhoto(photoId, shouldFocusDetail, shouldFocusCard = false, fromHistory = false) {
+    if (state.view === "table") {
+      state.activeId = photoId;
+      lightTable.render(getFilteredPhotos(), photoId);
+      lightTable.focus();
+      lightTable.locate(photoId);
+      for (const button of featuredRail.children) button.classList.toggle("is-active", button.dataset.featuredId === photoId);
+      return;
+    }
+    const opening = !detailExpanded;
+    if ((compactDetails.matches || shouldFocusDetail) && !fromHistory && !detailPanel.contains(document.activeElement)) {
+      detailReturn = { id: photoId, kind: shouldFocusDetail || document.activeElement?.closest("[data-featured-id]") ? "featured" : "photo", x: scrollX, y: scrollY };
+    }
     state.activeId = photoId;
     revealActivePage();
-    detailPanel.hidden = false;
+    detailExpanded = true; detailPanel.hidden = false;
+    if (compactDetails.matches && opening && !restoringHistory && !fromHistory) history.pushState({ ...history.state, [detailHistoryKey]: { photoId, origin: detailReturn } }, "", location.href);
     render(() => {
-      if (shouldFocusDetail) detailPanel.focus?.({ preventScroll: true });
+      if (shouldFocusDetail && !compactDetails.matches) detailPanel.scrollIntoView({ block: "start", behavior: "instant" });
+      if (opening) detailPanel.scrollTop = 0;
+      if (shouldFocusDetail || (compactDetails.matches && !shouldFocusCard)) detailPanel.focus?.({ preventScroll: true });
       if (shouldFocusCard) galleryGrid.querySelector('[data-photo-id="' + CSS.escape(photoId) + '"]')?.focus({ preventScroll: true });
     });
   }
 
   function toggleFavorite(photoId) {
     if (viewSettings.favoritesEnabled === false) return;
+    state.favoriteIds = loadFavorites() || state.favoriteIds;
     if (state.favoriteIds.has(photoId)) {
       state.favoriteIds.delete(photoId);
     } else {
       state.favoriteIds.add(photoId);
     }
 
-    try { localStorage.setItem("wong.photography.favorites",JSON.stringify([...state.favoriteIds])); } catch (_) {}
-    render();
+    if (favoritesWritable) {
+      try { localStorage.setItem(favoritesKey, JSON.stringify([...state.favoriteIds])); }
+      catch (_) { favoritesWritable = false; }
+    }
+    const cardStar = galleryGrid.querySelector('[data-photo-id="' + CSS.escape(photoId) + '"] .photo-card-star');
+    if (cardStar) {
+      cardStar.classList.toggle("is-favorite", state.favoriteIds.has(photoId));
+      cardStar.textContent = state.favoriteIds.has(photoId) ? "★" : "☆";
+    }
+    if (state.view === "table") lightTable.render(getFilteredPhotos(), state.activeId);
+    if (!detailPanel.hidden) renderDetail();
+    renderEnquiry();
   }
 
   function makePhotoButton(photo, index) {
@@ -1326,7 +1416,11 @@
     button.className = `photo-card ${photo.layout === "wide" ? "is-wide" : ""} ${photo.layout === "tall" ? "is-tall" : ""}`.trim();
     button.type = "button";
     button.dataset.photoId = photo.id;
-    button.style.animationDelay = `${Math.min(index, 8) * 45}ms`;
+    button.setAttribute("aria-controls", "photo-detail-panel");
+    button.setAttribute("aria-expanded", String(detailExpanded && photo.id === state.activeId));
+    button.setAttribute("aria-keyshortcuts", "Shift+Enter");
+    if (!transitionIds.has(photo.id)) transitionIds.set(photo.id, "print-" + transitionIds.size);
+    button.style.setProperty("--print-transition", transitionIds.get(photo.id));
 
     if (photo.id === state.activeId) {
       button.classList.add("is-active");
@@ -1335,7 +1429,7 @@
 
     button.innerHTML = `
       <span class="photo-card-image">
-        <img src="${cmsRender.escapeAttr(window.cmsPages.safeUrl(photo.image,true))}" alt="${cmsRender.escapeAttr(photo.alt)}" width="386" height="242" loading="lazy" decoding="async" />
+        <img alt="${cmsRender.escapeAttr(photo.alt)}" width="386" height="242" loading="lazy" decoding="async" />
       </span>
       <span class="photo-card-body">
         <span class="photo-card-title">${cmsRender.escapeHtml(photo.title)}</span>
@@ -1349,12 +1443,26 @@
         </span>
       </span>
     `;
+    button.querySelector("img").addEventListener("load", event => {
+      const image = event.currentTarget;
+      if (!image.naturalHeight || !button.isConnected) return;
+      const ratio = image.naturalWidth / image.naturalHeight;
+      if (Math.abs((photo.ratio || 0) - ratio) < .005) return;
+      photo.ratio = ratio;
+      queueGalleryLayout();
+    });
 
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.target.closest(".photo-card-star") && viewSettings.favoritesEnabled !== false) return;
+      if (event.target.closest(".photo-card-image") && openCardLightbox(button)) return;
       setActivePhoto(photo.id, false);
     });
 
     button.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && event.shiftKey && openCardLightbox(button)) {
+        event.preventDefault();
+        return;
+      }
       if (event.key === "ArrowLeft") {
         event.preventDefault();
         moveActive(-1, true);
@@ -1368,6 +1476,34 @@
 
     return button;
   }
+
+  function openCardLightbox(button) {
+    const request = new CustomEvent("wong:open-gallery-photo", { bubbles: true, cancelable: true });
+    return !button.dispatchEvent(request);
+  }
+
+  const enquireSelection = document.createElement("a");
+  enquireSelection.className = "selection-enquiry";
+  enquireSelection.hidden = true;
+  galleryGrid.before(enquireSelection);
+
+  function renderEnquiry() {
+    const query = new URLSearchParams();
+    const available = new Set((cmsData?.gallery || []).map(photo => photo.id));
+    const chosen = [...state.favoriteIds].filter(id => available.has(id));
+    enquireSelection.hidden = viewSettings.favoritesEnabled === false || !chosen.length;
+    chosen.slice(0, 5).forEach(id => query.append("work", id));
+    enquireSelection.href = "../Contact/index.html?" + query + "#message-form";
+    enquireSelection.textContent = chosen.length > 5
+      ? "Enquire about first 5 saved works ↗"
+      : `Enquire about selection (${chosen.length}) ↗`;
+  }
+
+  window.addEventListener("pageshow", event => {
+    if (!event.persisted) return;
+    state.favoriteIds = loadFavorites() || state.favoriteIds;
+    render(undefined, true);
+  });
 
   function createFeaturedShowcase(entries) {
     const root = document.querySelector("[data-featured-showcase]");
@@ -1387,9 +1523,11 @@
       ["78% 72%, 58% 34%, 95% 27%, 100% 73%", "5% 79%, 0% 21%, 100% 16%, 95% 83%", "0% 85%, 5% 14%, 100% 3%, 95% 95%", "0% 77%, 5% 18%, 47% 21%, 32% 67%"]
     ];
     const loaded = new Map();
+    const onlineRecovered = new Set();
     let timer;
     let request = 0;
     let currentIndex = -1;
+    let currentLoaded = false;
     let requestedIndex = -1;
     let morph = -1;
     let loading = false;
@@ -1403,9 +1541,14 @@
     function refreshPlayback() {
       clearTimeout(timer);
       const allowed = motionAllowed();
+      const visible = inView && !document.hidden && !root.closest("[hidden],[data-cms-loading]") && !isCollectionMode();
+      if (visible && entries.length && currentIndex < 0 && !loading) {
+        show(0);
+        return;
+      }
       if (!allowed) pieces.forEach(piece => { piece.style.clipPath = "polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%)"; });
-      const playing = entries.length > 1 && currentIndex >= 0 && !loading && !paused
-        && !hovered && !focused && inView && !document.hidden && !root.closest("[hidden],[data-cms-loading]") && !isCollectionMode() && allowed;
+      const playing = entries.length > 1 && currentIndex >= 0 && currentLoaded && !loading && !paused
+        && !hovered && !focused && visible && allowed;
       toggle.disabled = entries.length < 2 || !allowed;
       toggle.setAttribute("aria-pressed", String(paused));
       const label = !allowed ? "Automatic playback off · reduced motion"
@@ -1417,55 +1560,65 @@
       if (playing) timer = setTimeout(() => show((currentIndex + 1) % entries.length), 4200);
     }
 
-    function loadCover(src) {
-      if (!loaded.has(src)) {
-        loaded.set(src, new Promise(resolve => {
+    async function loadCover(src, options = {}) {
+      if (!src || options.isCurrent && !options.isCurrent()) return { success: false, src };
+      if (loaded.has(src)) return { success: true, src };
+      const result = typeof window.cmsStore.preloadPhoto === "function"
+        ? await window.cmsStore.preloadPhoto(src, options)
+        : await new Promise(resolve => {
           const image = new Image();
+          image.decoding = "async";
+          image.fetchPriority = currentIndex < 0 ? "high" : "auto";
           const finish = success => {
             clearTimeout(timeout);
             image.onload = image.onerror = null;
-            resolve(success);
+            resolve({ success, src });
           };
-          const timeout = setTimeout(() => { finish(false); image.src = ""; }, 10000);
+          const timeout = setTimeout(() => { finish(false); image.src = ""; }, 25000);
           image.onload = () => finish(image.naturalWidth > 0);
           image.onerror = () => finish(false);
           image.src = src;
-        }));
-      }
-      return loaded.get(src);
+        });
+      if (result.success && result.src === src) loaded.set(src, true);
+      return result;
     }
 
     async function show(index) {
       if (!entries.length) return;
-      if (index === currentIndex && !loading) { refreshPlayback(); return; }
+      if (index === currentIndex && currentLoaded && !loading) { refreshPlayback(); return; }
       requestedIndex = index;
       const token = ++request;
       loading = true;
+      // Keep the current print in place until the next frame is ready.
+      if (currentLoaded) empty.hidden = true;
       stage.setAttribute("aria-busy", "true");
       refreshPlayback();
       const entry = entries[index];
-      const success = await loadCover(entry.src);
+      const preferred = window.cmsStore.webPhotoFor?.(entry.src, stage) || entry.src;
+      const { success, src: source } = await loadCover(preferred, { fallback: entry.src, anchor: stage, priority: "high", isCurrent: () => token === request && stage.isConnected });
       if (token !== request) return;
       currentIndex = index;
+      currentLoaded = success;
       morph = (morph + 1) % shapes.length;
       pieces.forEach((piece, i) => {
         piece.hidden = !success;
         if (success) {
-          piece.querySelector("img").src = entry.src;
+          const image = piece.querySelector("img");
+          image.dataset.cmsPhotoDisplay = entry.src;
+          image.src = source;
           piece.style.clipPath = motionAllowed() ? "polygon(" + shapes[morph][i] + ")" : "polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%)";
         }
       });
       empty.hidden = success;
-      empty.textContent = "Photograph unavailable.";
+      empty.textContent = "Photograph temporarily unavailable. Select to retry.";
       title.textContent = entry.title;
       count.textContent = format(index + 1) + " / " + format(entries.length);
-      stage.disabled = entries.length < 2;
-      stage.setAttribute("aria-label", "Featured photograph: " + entry.title + (entries.length > 1 ? ". Show next featured photograph." : "."));
+      stage.disabled = entries.length < 2 && success;
+      stage.setAttribute("aria-label", "Featured photograph: " + entry.title + (!success ? ". Retry photograph." : entries.length > 1 ? ". Show next featured photograph." : "."));
       stage.removeAttribute("aria-busy");
       root.dataset.coverIndex = String(index);
       loading = false;
       refreshPlayback();
-      if (entries.length > 1) loadCover(entries[(index + 1) % entries.length].src);
       return success;
     }
 
@@ -1480,8 +1633,23 @@
       toggle.disabled = true;
       return { show, refreshPlayback };
     }
-    stage.addEventListener("click", () => show((Math.max(0, requestedIndex) + 1) % entries.length));
-    toggle.addEventListener("click", () => { paused = !paused; refreshPlayback(); });
+    stage.addEventListener("click", () => {
+      if (!loading && currentIndex >= 0 && !currentLoaded) { onlineRecovered.delete(entries[currentIndex]?.src); void show(currentIndex); }
+      else if (entries.length > 1) void show((Math.max(0, requestedIndex) + 1) % entries.length);
+    });
+    window.addEventListener("wong:photoretry", event => {
+      if (!stage.isConnected || currentIndex < 0 || currentLoaded || loading) return;
+      const source = entries[currentIndex]?.src;
+      if (event.detail?.online) { if (onlineRecovered.has(source)) return; onlineRecovered.add(source); }
+      else onlineRecovered.delete(source);
+      void show(currentIndex);
+    });
+    toggle.addEventListener("click", () => {
+      paused = !paused;
+      // An explicit Play wins over the focus and hover produced by the click itself.
+      if (!paused) hovered = focused = false;
+      refreshPlayback();
+    });
     root.addEventListener("pointerenter", event => {
       if (event.pointerType !== "touch") { hovered = true; refreshPlayback(); }
     });
@@ -1500,53 +1668,71 @@
       }, { threshold: 0.15 }).observe(root);
     } else {
       inView = true;
+      window.requestAnimationFrame(refreshPlayback);
     }
-    const ready = show(0);
-    refreshPlayback();
-    return { show, refreshPlayback, ready };
+    return { show, refreshPlayback };
   }
 
-  function getGalleryColumns() {
-    return getComputedStyle(galleryGrid).gridTemplateColumns.split(/\s+/).filter(Boolean).length || 1;
-  }
+  const transitionIds = new Map();
 
+  // Keep pagination independent of decode order so lazy images cannot swap pages.
   function getGalleryPages() {
     const filtered = getFilteredPhotos();
-    if (state.view === "list") {
-      const capacity = window.matchMedia("(max-width: 680px)").matches ? 4 : 6;
-      return Array.from({ length: Math.ceil(filtered.length / capacity) }, (_, index) => filtered.slice(index * capacity, (index + 1) * capacity));
-    }
-    const columns = getGalleryColumns();
-    const pages = [];
-    let batch = [];
-    let cells = Array.from({ length: 3 }, () => Array(columns).fill(false));
-    function place(width, height) {
-      for (let row = 0; row <= 3 - height; row++) {
-        for (let col = 0; col <= columns - width; col++) {
-          if (Array.from({ length: height }, (_, y) => cells[row + y].slice(col, col + width).every(cell => !cell)).every(Boolean)) {
-            for (let y = row; y < row + height; y++) cells[y].fill(true, col, col + width);
-            return true;
-          }
+    const narrow = matchMedia("(max-width: 680px)").matches;
+    const columns = narrow ? 2 : matchMedia("(max-width: 1120px)").matches ? 3 : 4;
+    const capacity = state.view === "list" ? (narrow ? 4 : 6) : columns * 3;
+    return Array.from({ length: Math.ceil(filtered.length / capacity) }, (_, index) =>
+      filtered.slice(index * capacity, (index + 1) * capacity));
+  }
+
+  function queueGalleryLayout() {
+    if (!galleryLayoutFrame) galleryLayoutFrame = requestAnimationFrame(layoutGallery);
+  }
+
+  function layoutGallery() {
+    cancelAnimationFrame(galleryLayoutFrame);
+    galleryLayoutFrame = 0;
+    const width = galleryGrid.clientWidth;
+    if (state.view !== "grid" || !width) return;
+    const gap = parseFloat(getComputedStyle(galleryGrid).columnGap);
+    const cards = [...galleryGrid.children];
+    const compact = width < 620;
+    const slots = compact ? 2 : width < 1030 ? 3 : 4;
+    const ratios = cards.map(card => {
+      const photo = galleryPhotos.get(card);
+      const estimate = photo.layout === "tall" ? .72 : photo.layout === "wide" ? 1.75 : 1.32;
+      return Math.min(2.55, Math.max(.62, photo.ratio || estimate));
+    });
+    // Keep related formats together. Reserve a full row for panoramas or
+    // strongly contrasting aspect ratios, which would crowd the captions.
+    for (let first = 0; first < cards.length;) {
+      let end = first + 1, sum = ratios[first];
+      if (compact) {
+        if (end < cards.length) {
+          const share = Math.min(sum, ratios[end]) / (sum + ratios[end]);
+          const room = width - gap;
+          if (share * room >= 138 && room / (sum + ratios[end]) >= 102) sum += ratios[end++];
+        }
+      } else {
+        while (end < cards.length && end - first < slots + 1 &&
+          (end - first < 2 || sum + ratios[end] / 2 < slots * 1.08)) {
+          sum += ratios[end++];
         }
       }
-      return false;
-    }
-    filtered.forEach(photo => {
-      // Follow the existing dense grid and the modes that use standard-size cards.
-      const standard = isPortraitMode() || isCategoryMode() || isPersonalMode() || columns === 1;
-      const width = !standard && photo.layout === "wide" ? Math.min(2, columns) : 1;
-      const height = !standard && photo.layout === "tall" ? 2 : 1;
-      if (!place(width, height)) {
-        pages.push(batch);
-        batch = [];
-        cells = Array.from({ length: 3 }, () => Array(columns).fill(false));
-        place(width, height);
+      const available = width - (end - first - 1) * gap;
+      const rowHeight = Math.min(available / sum, compact ? width * 1.32 : width / (slots - .8));
+      for (let i = first; i < end; i++) {
+        const card = cards[i];
+        const cellWidth = compact && end === first + 1 ? width : rowHeight * ratios[i];
+        card.style.setProperty("--print-width", Math.floor(cellWidth * 64) / 64 + "px");
+        card.style.setProperty("--print-height", rowHeight + "px");
       }
-      batch.push(photo);
-    });
-    if (batch.length) pages.push(batch);
-    return pages;
+      first = end;
+    }
   }
+
+  const galleryPhotos = new WeakMap();
+  new ResizeObserver(queueGalleryLayout).observe(galleryGrid);
 
   function revealActivePage() {
     galleryGrid.classList.toggle("is-list", state.view === "list");
@@ -1597,22 +1783,38 @@
     pagination.dataset.currentPage = String(pages.length ? state.page : 0);
   }
 
-  function renderGallery() {
+  function renderGallery(localFade = false) {
+    syncExplorer?.(getFilteredPhotos());
+    const isTable = state.view === "table";
+    lightTableRoot.hidden = !isTable;
+    galleryLayout.hidden = isTable;
+    if (isTable) {
+      lightTableRoot.closest(".gallery-section").classList.add("is-visible");
+      if (enquireSelection.nextElementSibling !== lightTableRoot) lightTableRoot.before(enquireSelection);
+      if (emptyState) emptyState.hidden = true;
+      galleryGrid.replaceChildren();
+      lightTable.render(getFilteredPhotos(), state.activeId);
+      return;
+    }
+    if (enquireSelection.nextElementSibling !== galleryGrid) galleryGrid.before(enquireSelection);
     galleryGrid.classList.toggle("is-list", state.view === "list");
     const pages = getGalleryPages();
     state.page = Math.max(1, Math.min(state.page, pages.length));
     const visiblePhotos = pages[state.page - 1] || [];
     if (visiblePhotos.length && !visiblePhotos.some(photo => photo.id === state.activeId)) state.activeId = visiblePhotos[0].id;
-    if (!window.wongMotion?.enabled("pageTransition") || !document.startViewTransition) galleryGrid.classList.add("is-refreshing");
-    galleryGrid.classList.toggle("is-list", state.view === "list");
-    galleryGrid.replaceChildren(...visiblePhotos.map((photo, index) => makePhotoButton(photo, index)));
-    renderPagination(pages);
-    window.cancelAnimationFrame(galleryRefreshFrame);
-    galleryRefreshFrame = window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        galleryGrid.classList.remove("is-refreshing");
-      });
+    const cards = visiblePhotos.map((photo, index) => {
+      const card = makePhotoButton(photo, index);
+      galleryPhotos.set(card, photo);
+      return card;
     });
+    galleryGrid.replaceChildren(...cards);
+    layoutGallery();
+    if (localFade && window.wongMotion?.enabled("pageTransition")) {
+      galleryGrid.getAnimations().forEach(animation => animation.cancel());
+      galleryGrid.animate([{ opacity: .56 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+    }
+    cards.forEach((card, index) => loadSizedPhoto(card.querySelector("img"), visiblePhotos[index]));
+    renderPagination(pages);
 
     if (emptyState) {
       emptyState.hidden = visiblePhotos.length > 0;
@@ -1620,7 +1822,13 @@
   }
 
   function renderFeaturedRail() {
-    const featuredPhotos = photos.filter((photo) => photo.featured);
+    const featuredPhotos = getSourcePhotos().filter((photo) => photo.featured);
+    if (archiveNotes.hidden) return;
+    if (featuredRail.childElementCount === featuredPhotos.length &&
+        featuredPhotos.every((photo, index) => featuredRail.children[index].dataset.featuredId === photo.id)) {
+      for (const button of featuredRail.children) button.classList.toggle("is-active", button.dataset.featuredId === state.activeId);
+      return;
+    }
     const nodes = featuredPhotos.map((photo) => {
       const button = document.createElement("button");
       button.className = "featured-thumb";
@@ -1632,12 +1840,13 @@
         button.classList.add("is-active");
       }
 
-      button.innerHTML = `<img src="${cmsRender.escapeAttr(window.cmsPages.safeUrl(photo.image,true))}" alt="${cmsRender.escapeAttr(photo.alt)}" width="386" height="242" loading="lazy" decoding="async" />`;
-      button.addEventListener("click", () => setActivePhoto(photo.id, false));
+      button.innerHTML = `<img alt="${cmsRender.escapeAttr(photo.alt)}" width="386" height="242" loading="lazy" decoding="async" />`;
+      button.addEventListener("click", () => setActivePhoto(photo.id, true));
       return button;
     });
 
     featuredRail.replaceChildren(...nodes);
+    nodes.forEach((button, index) => loadSizedPhoto(button.querySelector("img"), featuredPhotos[index], true));
   }
 
   function setDetailSpec(labelSelector, valueSelector, label, value) {
@@ -1686,6 +1895,10 @@
   }
 
   function renderDetail() {
+    if (state.view === "table") {
+      detailPanel.hidden = true;
+      return;
+    }
     const visiblePhotos = getFilteredPhotos();
     const sourcePhotos = getSourcePhotos();
     const activePhoto = visiblePhotos.find((photo) => photo.id === state.activeId) || visiblePhotos[0];
@@ -1694,20 +1907,22 @@
       detailPanel.hidden = true;
       return;
     }
+    detailPanel.hidden = !detailExpanded;
 
     const activeVisibleIndex = Math.max(0, visiblePhotos.findIndex((photo) => photo.id === activePhoto.id));
     const countTotal = visiblePhotos.length || sourcePhotos.length;
     const isFavorite = state.favoriteIds.has(activePhoto.id);
 
-    detailPanel.querySelector("[data-detail-image]").src = activePhoto.image;
-    detailPanel.querySelector("[data-detail-image]").alt = activePhoto.alt;
+    const detailImage = detailPanel.querySelector("[data-detail-image]");
+    detailImage.alt = activePhoto.alt;
+    if (!detailPanel.hidden) window.cmsStore.loadPhoto(detailImage, activePhoto.image, { lazy: true });
     detailPanel.querySelector("[data-detail-title]").textContent = activePhoto.title;
     detailPanel.querySelector("[data-detail-meta]").innerHTML = `
       <span>${cmsRender.escapeHtml(isCollectionMode() ? activePhoto.styleLabel : activePhoto.categoryLabel)}</span>
       <span>${cmsRender.escapeHtml(activePhoto.year)}</span>
       ${isPersonalMode() ? "" : `<span>${cmsRender.escapeHtml(activePhoto.location)}</span>`}
     `;
-    detailPanel.querySelector("[data-detail-description]").textContent = activePhoto.description;
+    detailPanel.querySelector("[data-detail-description]").textContent = photoDescriptionText(activePhoto.description);
     renderDetailSpecs(activePhoto);
     detailPanel.querySelector("[data-detail-count]").textContent = `${activeVisibleIndex + 1} / ${countTotal}`;
 
@@ -1722,6 +1937,13 @@
   }
 
   function renderControls() {
+    const count = getSourcePhotos().length;
+    document.querySelector("[data-photo-count]").textContent = count + (count === 1 ? " work" : " works");
+    const category = currentCategoryKey();
+    categoryPicker.value = category;
+    for (const button of categoryButtons) {
+      button.setAttribute("aria-pressed", String(button.dataset.filterShortcut === category));
+    }
     viewButtons.forEach((button) => {
       const isActive = button.dataset.view === state.view;
       button.classList.toggle("is-active", isActive);
@@ -1734,24 +1956,30 @@
   }
 
   let hasRendered = false;
-  function render(afterRender) {
+  function render(afterRender, localFade = false) {
     const update = () => {
       renderPageShell();
+      document.querySelector("[data-photography-overview]").hidden = !isCollectionMode();
       renderControls();
       if (shouldRevealActivePage) {
         revealActivePage();
         shouldRevealActivePage = false;
       }
-      renderGallery();
+      renderGallery(localFade);
+      renderEnquiry();
       renderFeaturedRail();
       renderDetail();
+      loadCategoryPreviews(cmsHydrated.categoryDefinitions);
       document.querySelectorAll(".photo-card-star,[data-detail-star]").forEach(node => { node.hidden=viewSettings.favoritesEnabled === false; });
       window.cmsPages?.apply("photography",{collection:isCollectionMode(),categoryId:isCollectionMode() ? (isPortraitMode()?"portrait":isLandscapeMode()?"landscape":isPersonalMode()?"personal":state.categorySlug) : null});
+      document.querySelector("[data-archive-label]").textContent = isCollectionMode() ? "Collection" :
+        document.querySelector(".featured-section").hidden ? "Archive" : document.querySelector("#featured-title").textContent;
+      categoryPicker.options[0].textContent = document.querySelector("#categories-title").textContent;
       updateCurrentTime();
       featuredShowcase?.refreshPlayback();
       afterRender?.();
     };
-    if (hasRendered && window.wongMotion) window.wongMotion.transition(update);
+    if (!localFade && hasRendered && window.wongMotion) window.wongMotion.transition(update);
     else update();
     hasRendered = true;
   }
@@ -1788,44 +2016,80 @@
     revealSections.forEach((section) => section.classList.add("is-visible"));
   }
 
-  categoryGrid?.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-filter-shortcut]");
-
-    if (!button) {
-      return;
-    }
-
-    enterCategoryMode(button.dataset.filterShortcut);
+  archiveToggle.addEventListener("click", () => {
+    archiveNotes.hidden = !archiveNotes.hidden;
+    archiveToggle.setAttribute("aria-expanded", String(!archiveNotes.hidden));
+    archiveToggle.lastElementChild.textContent = archiveNotes.hidden ? "+" : "−";
+    renderFeaturedRail();
+    featuredShowcase?.refreshPlayback();
   });
+
+  categorySection.addEventListener("click", event => {
+    const button = event.target.closest("[data-filter-shortcut]");
+    if (button) enterCategoryMode(button.dataset.filterShortcut);
+  });
+  categoryPicker.addEventListener("change", () => enterCategoryMode(categoryPicker.value));
+  document.querySelectorAll("[data-photography-jump], [data-photography-overview]").forEach(link => link.addEventListener("click", event => {
+    event.preventDefault();
+    const categories = link.dataset.photographyJump === "categories";
+    const jump = () => requestAnimationFrame(() => {
+      if (!categories && state.view === "table") return lightTable.focus();
+      const target = categories ? categorySection : galleryGrid;
+      target.scrollIntoView({ block: "start", behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth" });
+      target.focus({ preventScroll: true });
+    });
+    if ((categories && isCollectionMode()) || link.hasAttribute("data-photography-overview")) enterCategoryMode("", { scroll: false, afterRender: jump });
+    else jump();
+  }));
 
   sortSelect?.addEventListener("change", () => {
     state.sort = sortSelect.value;
     state.page = 1;
+    resetDetailPreview();
     render();
+    writeGalleryUrl(true);
   });
 
-  viewButtons.forEach((button) => {
-    button.addEventListener("click", () => {
-      state.view = button.dataset.view;
+  function switchGalleryView(view, fromTable = false) {
+    if (state.view === view) return;
+    if (state.view !== "table") lastGalleryView = state.view;
+    state.view = view;
+    if (view !== "table") {
+      galleryLayout.hidden = false;
       revealActivePage();
-      render();
+      resetDetailPreview();
+    }
+    render(() => {
+      if (view === "table") lightTable.focus();
+      else if (fromTable) {
+        galleryGrid.scrollIntoView({ block: "start" });
+        galleryGrid.focus({ preventScroll: true });
+      }
+    }, true);
+    writeGalleryUrl(true);
+  }
+  viewButtons.forEach(button => button.addEventListener("click", () => switchGalleryView(button.dataset.view)));
+
+  function moveFeatured(direction) {
+    const entries = getSourcePhotos().filter(photo => photo.featured);
+    if (!entries.length) return;
+    const current = entries.findIndex(photo => photo.id === state.activeId);
+    const index = (current < 0 ? (direction < 0 ? entries.length - 1 : 0) : (current + direction + entries.length) % entries.length);
+    const target = featuredRail.children[index];
+    if (target) featuredRail.scrollBy({
+      left: target.getBoundingClientRect().left - featuredRail.getBoundingClientRect().left,
+      behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth"
     });
-  });
+    setActivePhoto(entries[index].id, true);
+  }
 
-  featuredPrev?.addEventListener("click", () => {
-    featuredRail.scrollBy({ left: -240, behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth" });
-    moveActive(-1, false);
-  });
-
-  featuredNext?.addEventListener("click", () => {
-    featuredRail.scrollBy({ left: 240, behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth" });
-    moveActive(1, false);
-  });
+  featuredPrev?.addEventListener("click", () => moveFeatured(-1));
+  featuredNext?.addEventListener("click", () => moveFeatured(1));
 
   focusFeatured?.addEventListener("click", () => {
-    const featuredPhoto = photos.find((photo) => photo.featured) || photos[0];
+    const featuredPhoto = getSourcePhotos().find(photo => photo.featured) || getSourcePhotos()[0];
     if (featuredPhoto) {
-      setActivePhoto(featuredPhoto.id, false);
+      setActivePhoto(featuredPhoto.id, true);
     }
   });
 
@@ -1836,13 +2100,11 @@
     toggleFavorite(state.activeId);
   });
 
-  detailClose?.addEventListener("click", () => {
-    detailPanel.hidden = true;
-  });
+  detailClose?.addEventListener("click", () => closeDetail());
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !detailPanel.hidden) {
-      detailPanel.hidden = true;
+    if (event.key === "Escape" && !event.defaultPrevented && !event.target.closest("dialog[open]") && !detailPanel.hidden) {
+      event.preventDefault(); closeDetail();
     }
   });
 
@@ -1867,8 +2129,11 @@
     const target = button.dataset.galleryPage;
     const next = target === "prev" ? state.page - 1 : target === "next" ? state.page + 1 : Number(target);
     if (!Number.isInteger(next) || next < 1 || next > pages.length || next === state.page) return;
+    history.replaceState(routeState(), "", location.href);
     state.page = next;
     state.activeId = pages[next - 1][0].id;
+    resetDetailPreview();
+    writeGalleryUrl();
     render(() => {
       const replacement = pagination.querySelector('[data-gallery-page="' + target + '"]:not(:disabled)')
         || pagination.querySelector('[aria-current="page"]');
@@ -1878,17 +2143,20 @@
   });
 
   let resizeFrame;
+  let lastCompact = compactDetails.matches;
   window.addEventListener("resize", () => {
     cancelAnimationFrame(resizeFrame);
     resizeFrame = requestAnimationFrame(() => {
+      if (lastCompact !== compactDetails.matches) { lastCompact = compactDetails.matches; resetDetailPreview(); }
       const focusedPhoto = document.activeElement?.dataset.photoId;
       const focusedFeatured = document.activeElement?.dataset.featuredId;
       const focusedPage = document.activeElement?.dataset.galleryPage;
       if (focusedPhoto) state.activeId = focusedPhoto;
-      revealActivePage();
+      if (state.view !== "table") revealActivePage();
       renderGallery();
       renderFeaturedRail();
       renderDetail();
+      loadCategoryPreviews(cmsHydrated.categoryDefinitions);
       if (focusedPhoto) galleryGrid.querySelector('[data-photo-id="' + CSS.escape(focusedPhoto) + '"]')?.focus({ preventScroll: true });
       if (focusedFeatured) featuredRail.querySelector('[data-featured-id="' + CSS.escape(focusedFeatured) + '"]')?.focus({ preventScroll: true });
       if (focusedPage) (pagination.querySelector('[data-gallery-page="' + focusedPage + '"]:not(:disabled)') || pagination.querySelector('[aria-current="page"]'))?.focus({ preventScroll: true });
@@ -1896,9 +2164,26 @@
   });
 
   const featuredShowcase = createFeaturedShowcase(photos.filter(photo => photo.featured).map(photo => ({ title: photo.title, src: photo.image })));
-  const initialCategory=new URLSearchParams(location.search).get("category");
-  const matchedCategory=cmsHydrated.categoryDefinitions.find(c=>c.id===initialCategory||c.key===initialCategory);
-  if (matchedCategory) enterCategoryMode(matchedCategory.key);
-  else render();
-  await window.cmsStore?.finishLoading?.({ element: document.querySelector("[data-featured-showcase]"), ready: featuredShowcase?.ready });
+  function categoryFromUrl() {
+    const value = new URLSearchParams(location.search).get("category");
+    return cmsHydrated.categoryDefinitions.find(category => category.id === value || category.key === value)?.key || "";
+  }
+  window.addEventListener("popstate", event => {
+    const category = categoryFromUrl(), pageNumber = Number(new URLSearchParams(location.search).get("page")) || 1;
+    const marker = event.state?.[detailHistoryKey], key = category + "|" + pageNumber;
+    restoringHistory = true;
+    const view = event.state?.wongPhotography?.view;
+    if (key !== lastRouteKey || (view && view !== state.view)) enterCategoryMode(category, { historyMode: "none", pageNumber, scroll: false, view, sort: event.state?.wongPhotography?.sort });
+    if (compactDetails.matches && marker) { detailReturn = marker.origin; setActivePhoto(marker.photoId, true, false, true); }
+    else if (compactDetails.matches && detailExpanded) closeDetail({ navigate: false });
+    restoringHistory = false;
+  });
+  const initialQuery = new URLSearchParams(location.search);
+  enterCategoryMode(categoryFromUrl(), {
+    historyMode: "replace", pageNumber: Number(initialQuery.get("page")) || 1,
+    view: initialQuery.get("view") === "table" ? "table" : undefined,
+    scroll: initialQuery.get("view") === "table"
+  });
+  await window.cmsStore?.finishLoading?.();
+  syncExplorer = window.mountPhotoExplorer?.(getFilteredPhotos());
 })();

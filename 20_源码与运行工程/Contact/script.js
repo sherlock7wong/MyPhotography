@@ -31,6 +31,13 @@
     const contact = data.contact || {};
     const page = contact.page || {};
     const methods = Array.isArray(contact.contactMethods) ? contact.contactMethods : [];
+    const emailHref = address => "mailto:" + encodeURIComponent(address).replace(/%40/i, "@");
+    const email = methods.filter(method => method.type === "email").map(window.cmsPages.contactEmail).find(Boolean);
+    const emailShortcut = document.querySelector("[data-email-shortcut]");
+    if (email && emailShortcut) {
+      emailShortcut.href = emailHref(email);
+      emailShortcut.hidden = false;
+    }
 
     const title = document.querySelector("#contact-title");
     const subtitle = document.querySelector(".contact-subtitle");
@@ -50,19 +57,24 @@
       cardGrid.innerHTML = methods
         .map((method) => {
           const type = method.type || "link";
-          const isQr = type === "wechat" || type === "qr" || method.coverImage;
-          const href = window.cmsPages.safeUrl(type === "email" && method.value && !method.url ? `mailto:${method.value}` : method.url || "");
+          const isQr = type === "wechat" || type === "qr";
+          const address = type === "email" ? window.cmsPages.contactEmail(method) : "";
+          const href = type === "email" ? (address ? emailHref(address) : "") : window.cmsPages.safeUrl(method.url);
+          const cover = window.cmsPages.safeUrl(method.coverImage, true);
+          const image = isQr ? cover : window.cmsStore.thumbnailFor(cover);
           const button = href
             ? `<a class="outline-button" href="${cmsRender.escapeAttr(href)}" ${href.startsWith("http") ? 'target="_blank" rel="noreferrer"' : ""}>${cmsRender.escapeHtml(method.actionLabel || "Open")} <span aria-hidden="true">&rarr;</span></a>`
-            : `<button class="outline-button" type="button" data-copy-wechat>${cmsRender.escapeHtml(method.actionLabel || "Copy")} <span aria-hidden="true">&rarr;</span></button>`;
+            : isQr ? `<button class="outline-button" type="button" data-copy-wechat>${cmsRender.escapeHtml(method.actionLabel || "Copy")} <span aria-hidden="true">&rarr;</span></button>` : "";
+          const copyEmail = address ? `<button class="outline-button" type="button" data-copy-email="${cmsRender.escapeAttr(address)}">Copy email</button>` : "";
           return `
             <article class="contact-card ${isQr ? "contact-card-qr" : ""}">
               <div class="contact-icon" aria-hidden="true">${methodIcon(type)}</div>
               <h2>${cmsRender.escapeHtml(method.title || "Contact")}</h2>
-              <p class="contact-handle">${cmsRender.escapeHtml(method.value || href || "")}</p>
-              ${method.coverImage ? `<img class="wechat-qr" src="${cmsRender.escapeAttr(method.coverImage)}" alt="${cmsRender.escapeAttr(method.coverAlt || method.title || "Contact QR code")}" width="132" height="132" loading="lazy" decoding="async" />` : '<span class="small-rule" aria-hidden="true"></span>'}
+              <p class="contact-handle">${cmsRender.escapeHtml(address || method.value || href || "")}</p>
+              ${image ? `<img class="wechat-qr" src="${cmsRender.escapeAttr(image)}" alt="${cmsRender.escapeAttr(method.coverAlt || method.title || (isQr ? "Contact QR code" : ""))}" width="132" height="132" loading="lazy" decoding="async" />` : '<span class="small-rule" aria-hidden="true"></span>'}
               <p class="card-copy">${cmsRender.escapeHtml(method.description || "")}</p>
               ${button}
+              ${copyEmail}
             </article>
           `;
         })
@@ -112,18 +124,28 @@
     viewport.hidden = !photos.length;
     if (!photos.length) return;
     const markup = photos.map((photo, index) => {
-      const image = window.cmsPages.safeUrl(photo.image || cmsRender.defaultImage, true) || cmsRender.defaultImage;
+      const image = window.cmsStore.thumbnailFor(photo) || cmsRender.defaultImage;
       return '<figure role="listitem" data-contact-photo-id="' + cmsRender.escapeAttr(photo.id) + '">'
         + '<span class="film-label">' + String(index + 1).padStart(2, "0") + ' / '
         + cmsRender.escapeHtml(photo.film || photo.year || "SELECTED") + '</span>'
-        + '<img src="' + cmsRender.escapeAttr(image) + '" alt="' + cmsRender.escapeAttr(photo.altText || photo.title || "Selected photograph")
-        + '" width="292" height="264" loading="lazy" decoding="async" /></figure>';
+        + '<img data-film-src="' + cmsRender.escapeAttr(image) + '" alt="' + cmsRender.escapeAttr(photo.altText || photo.title || "Selected photograph")
+        + '" width="292" height="264" decoding="async" />'
+        + '<span class="film-image-error">Photo temporarily unavailable</span></figure>';
     }).join("");
     group.innerHTML = markup;
     let copies = 0;
+    let filmStarted = false;
     let paused = false, hovered = false, focused = false, inView = false;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     const motionAllowed = () => window.wongMotion?.motionAllowed ?? !reduced.matches;
+    function loadFrames() {
+      if (!filmStarted) return;
+      for (const image of track.querySelectorAll("img[data-film-src]")) {
+        const source = image.dataset.filmSrc;
+        delete image.dataset.filmSrc;
+        window.cmsStore.loadPhoto(image, source, { lazy: true, responsive: false });
+      }
+    }
     function layout() {
       const frameWidth = group.querySelector("figure")?.getBoundingClientRect().width || 132;
       const count = motionAllowed() && photos.length > 1
@@ -146,6 +168,7 @@
         duplicate.setAttribute("aria-hidden", "true");
         duplicate.setAttribute("inert", "");
         track.replaceChildren(group, duplicate);
+        loadFrames();
       }
       root.style.setProperty("--film-duration", Math.max(8, group.scrollWidth / 24) + "s");
     }
@@ -170,27 +193,28 @@
       focused = viewport.contains(event.relatedTarget);
       refreshPlayback();
     });
-    root.addEventListener("error", event => {
-      if (!(event.target instanceof HTMLImageElement)) return;
-      event.target.hidden = true;
-      const frame = event.target.closest("figure");
-      if (!frame || frame.querySelector(".film-image-error")) return;
-      const message = document.createElement("p");
-      message.className = "film-image-error";
-      message.textContent = "影像暂时无法加载";
-      frame.append(message);
-    }, true);
     document.addEventListener("visibilitychange", refreshPlayback);
     window.addEventListener("wong:motionchange", refreshPlayback);
     reduced.addEventListener("change", refreshPlayback);
     if ("ResizeObserver" in window) new ResizeObserver(layout).observe(viewport);
     else window.addEventListener("resize", layout);
     if ("IntersectionObserver" in window) {
+      const start = new IntersectionObserver(([entry], observer) => {
+        if (!entry.isIntersecting) return;
+        filmStarted = true;
+        loadFrames();
+        observer.disconnect();
+      }, { rootMargin: "160px 0px" });
+      start.observe(root);
       new IntersectionObserver(entries => {
         inView = entries[0].isIntersecting;
         refreshPlayback();
       }, {threshold: .1}).observe(root);
-    } else inView = true;
+    } else {
+      inView = true;
+      filmStarted = true;
+      loadFrames();
+    }
     refreshPlayback();
   }
 
@@ -198,6 +222,59 @@
 
   const form = document.querySelector("[data-contact-form]");
   const messageField = document.querySelector("#message");
+  const formResult = document.querySelector("[data-form-result]");
+  const worksList = document.querySelector("[data-enquiry-works]");
+  const worksSection = worksList?.closest("section");
+  const query = new URLSearchParams(location.search);
+  const projectId = query.get("project");
+  const linkedProject = cmsData?.projects?.find(project => project.id === projectId);
+  const availableWorks = projectId
+    ? window.projectCollections.photos(cmsData, linkedProject)
+    : cmsData?.gallery || [];
+  const requestedWorks = [...new Set(query.getAll("work"))].slice(0, 5);
+  let selectedWorks = requestedWorks.map(id => availableWorks.find(photo => photo.id === id)).filter(Boolean);
+  function syncWorkLinks() {
+    const url = new URL(location.href);
+    url.searchParams.delete("work");
+    for (const work of selectedWorks) url.searchParams.append("work", work.id);
+    history.replaceState(history.state, "", url);
+  }
+  function renderSelectedWorks() {
+    if (!worksList) return;
+    worksSection.hidden = !selectedWorks.length;
+    worksList.querySelectorAll("img").forEach(image => window.cmsStore.loadPhoto(image, ""));
+    worksList.replaceChildren(...selectedWorks.map(photo => {
+      const item = document.createElement("li");
+      const image = document.createElement("img");
+      image.alt = "";
+      window.cmsStore.loadPhoto(image, window.cmsStore.thumbnailFor(photo), { lazy: true, responsive: false });
+      const title = document.createElement("span");
+      title.textContent = photo.title || photo.id;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", "Remove " + title.textContent);
+      remove.addEventListener("click", () => {
+        const position = selectedWorks.indexOf(photo);
+        selectedWorks = selectedWorks.filter(work => work !== photo);
+        syncWorkLinks();
+        renderSelectedWorks();
+        setFieldError("message", "");
+        updateMessageCount();
+        (worksList.children[Math.min(position, selectedWorks.length - 1)]?.querySelector("button") || messageField)?.focus();
+      });
+      item.append(image, title, remove);
+      return item;
+    }));
+  }
+  renderSelectedWorks();
+
+  function workReferences() {
+    if (!selectedWorks.length) return "";
+    return "\n\nSelected works:\n" + selectedWorks.map(photo =>
+      (photo.title || photo.id) + " [" + photo.id + "]"
+    ).join("\n");
+  }
   const countNode = document.querySelector("[data-message-count]");
   const toast = document.querySelector("[data-toast]");
   const toastTitle = document.querySelector("[data-toast-title]");
@@ -206,11 +283,10 @@
   const revealSections = Array.from(document.querySelectorAll(".reveal-section"));
 
   let toastTimer = null;
-  if (messageField) messageField.maxLength = maxLength;
+  let submission;
   if (form?.elements.name) form.elements.name.maxLength = 120;
   if (form?.elements.email) form.elements.email.maxLength = 254;
   const count = document.querySelector(".char-count");
-  if (count?.lastChild?.nodeType === 3) count.lastChild.textContent = " / " + maxLength;
   if (cmsData?.settings?.integrations?.contactEnabled === false && form) {
     const submit = form.querySelector(".submit-button"); submit.disabled=true; submit.textContent=formSettings.disabledText || "Message submissions are currently unavailable.";
   }
@@ -227,7 +303,8 @@
 
     errorNode.textContent = message;
     group.classList.toggle("is-invalid", Boolean(message));
-    field.toggleAttribute("aria-invalid", Boolean(message));
+    if (message) field.setAttribute("aria-invalid", "true");
+    else field.removeAttribute("aria-invalid");
 
     if (message) {
       const errorId = `${fieldName}-error`;
@@ -259,6 +336,11 @@
     }
 
     countNode.textContent = String(messageField.value.length);
+    const bodyLimit = Math.max(0, maxLength - workReferences().length);
+    messageField.maxLength = bodyLimit;
+    if (count?.lastChild?.nodeType === 3) count.lastChild.textContent = " / " + bodyLimit;
+    if (selectedWorks.length && bodyLimit < minLength)
+      setFieldError("message", "Remove a selected work to make room for your message.");
   }
 
   function validateForm() {
@@ -336,31 +418,65 @@
 
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (form.hasAttribute("aria-busy")) return;
     if (cmsData?.settings?.integrations?.contactEnabled === false || !validateForm()) { form.querySelector("[aria-invalid='true']")?.focus(); return; }
-    const formData=new FormData(form); const button=form.querySelector(".submit-button"); const original=button.innerHTML;
+    const fields = () => ({
+      name: form.elements.name.value.trim(),
+      email: form.elements.email.value.trim(),
+      message: form.elements.message.value.trim() + workReferences()
+    });
+    const payload = fields();
+    if (payload.message.length > maxLength) {
+      setFieldError("message", "Shorten your message or remove a selected work to fit the message limit.");
+      messageField.focus();
+      return;
+    }
+    const key = JSON.stringify(payload);
+    if (submission?.key !== key) submission = { key, id: globalThis.crypto?.randomUUID?.() };
+    const button = form.querySelector(".submit-button");
+    const original = button.innerHTML;
+    formResult.textContent = "";
     form.setAttribute("aria-busy", "true");
     button.disabled=true; button.textContent=formSettings.sendingText || "Saving...";
     try {
-      await window.cmsStore.submitMessage({name:String(formData.get("name")||"").trim(),email:String(formData.get("email")||"").trim(),message:String(formData.get("message")||"").trim()});
-      form.reset();updateMessageCount();
-      showToast(formSettings.successTitle || "Message saved", window.cmsStore.mode === "cloud" ? formSettings.cloudSuccess || "Your message has been received." : formSettings.localSuccess || "Your message was saved to the local admin inbox.");
-    } catch (_) { showToast("Could not save message",formSettings.errorText || "Please try again. Your entered message is still here."); }
+      await window.cmsStore.submitMessage({ ...payload, ...(submission.id ? { clientRequestId: submission.id } : {}) });
+      submission = undefined;
+      if (JSON.stringify(fields()) === key) {
+        form.reset();
+        selectedWorks = [];
+        syncWorkLinks();
+        renderSelectedWorks();
+        updateMessageCount();
+      }
+      const receipt = window.cmsStore.mode === "cloud"
+        ? formSettings.cloudSuccess || "Your message has been received."
+        : formSettings.localSuccess || "Your message was saved to the local admin inbox.";
+      formResult.textContent = (formSettings.successTitle || "Message saved").replace(/[.!?]$/, "") + ". " + receipt;
+    } catch (error) {
+      if (error.code === "CONTACT_PAUSED") {
+        formResult.textContent = formSettings.disabledText || "Please use another contact option. Your text is still here.";
+      } else if (error.code === "CONTACT_REQUEST_CONFLICT") {
+        formResult.textContent = "Could not confirm this message. Your text is still here. Use another contact option if the problem continues.";
+      } else {
+        formResult.textContent = formSettings.errorText || "Please try again. Your entered message is still here.";
+      }
+    }
     finally { form.removeAttribute("aria-busy");button.disabled=false;button.innerHTML=original; }
   });
 
   document.addEventListener("click", async (event) => {
-    const copyWechatButton = event.target.closest("[data-copy-wechat]");
-    if (!copyWechatButton) {
-      return;
-    }
-
-    const wechatId = copyWechatButton.closest(".contact-card")?.querySelector(".contact-handle")?.textContent?.trim() || "Wong_Visual_Archive";
+    const button = event.target.closest("[data-copy-wechat], [data-copy-email]");
+    if (!button) return;
+    const email = button.dataset.copyEmail;
+    const label = email ? "Email" : "WeChat";
+    const value = email || button.closest(".contact-card")?.querySelector(".contact-handle")?.textContent?.trim();
+    if (!value) return;
 
     try {
-      await navigator.clipboard.writeText(wechatId);
-      showToast("WeChat copied", wechatId);
-    } catch (error) {
-      showToast("WeChat", wechatId);
+      await navigator.clipboard.writeText(value);
+      showToast(label + " copied", value);
+    } catch (_) {
+      showToast(label, value);
     }
   });
 

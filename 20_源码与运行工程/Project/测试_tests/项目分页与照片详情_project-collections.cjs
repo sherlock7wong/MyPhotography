@@ -231,11 +231,52 @@ async function run() {
    await front.setViewportSize({ width: 1440, height: 1000 }); await openList(2, 6);
    await front.screenshot({ path: path.join(evidence, "项目分页_desktop-pagination.png"), fullPage: true });
   });
+  await check("延迟卡片封面正常显示、失败可重试且迟到图片不能覆盖新选择", async () => {
+   const next = structuredClone(seed);
+   next.projects.forEach((project, index) => { project.coverImage = "/cover-regression-" + index + ".png"; });
+   let failFirst = true, releaseSlow;
+   const slow = new Promise(resolve => { releaseSlow = resolve; });
+   const coverRoute = async route => {
+    const index = Number(new URL(route.request().url()).pathname.match(/cover-regression-(\d+)/)?.[1]);
+    if (index === 0 && failFirst) return route.abort();
+    if (index === 1) await slow;
+    await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="hsl(' + index * 30 + ',50%,50%)"/></svg>' }).catch(error => { if (!/Route is already handled|Target.*closed/.test(error.message)) throw error; });
+   };
+   await front.route("**/cover-regression-*.png", coverRoute);
+   const waitCover = index => front.waitForFunction(index => {
+    const root = document.querySelector(".archive-stamp"), stage = root?.querySelector("[data-cover-showcase]");
+    return root?.dataset.coverIndex === String(index) && stage?.getAttribute("aria-busy") !== "true"
+     && root.querySelector("[data-showcase-empty]").hidden
+     && [...stage.querySelectorAll(".showcase-piece")].every(piece => !piece.hidden && piece.querySelector("img").naturalWidth > 0);
+   }, index);
+   try {
+    await replaceState(next); await front.setViewportSize({ width: 1440, height: 1000 });
+    await front.goto(base + "/Project/index.html?page=1", { waitUntil: "domcontentloaded" });
+    await front.waitForFunction(() => document.querySelector("[data-project-pagination]")?.dataset.currentPage === "1");
+    await front.waitForFunction(() => document.querySelector(".archive-stamp")?.dataset.coverIndex === "0" && document.querySelector("[data-cover-showcase]")?.getAttribute("aria-busy") !== "true");
+    await front.locator("[data-showcase-empty]").waitFor({ state: "visible" });
+    const pending = await front.locator('[data-project-card][data-index="5"] img').evaluate(image => ({ src: image.getAttribute("src"), intended: image.dataset.cmsPhotoDisplay }));
+    assert.equal(pending.src, null, "offscreen card has no src yet");
+    assert.match(pending.intended, /cover-regression-5\.png$/, "intended cover survives lazy initialization");
+    failFirst = false; await front.locator('[data-project-node="0"]').click(); await waitCover(0);
+    await front.locator('[data-project-node="1"]').click();
+    assert.equal(await front.locator("[data-cover-showcase]").getAttribute("aria-busy"), "true");
+    assert.equal(await front.locator(".showcase-piece:visible").count(), 0, "previous cover is hidden while next cover is pending");
+    await front.locator('[data-project-node="2"]').click(); await waitCover(2);
+    releaseSlow(); await front.waitForTimeout(150);
+    assert.equal(await front.locator(".archive-stamp").getAttribute("data-cover-index"), "2");
+    assert.ok((await front.locator(".showcase-piece img").evaluateAll(images => images.map(image => image.getAttribute("src")))).every(src => /cover-regression-2\.png$/.test(src)), "late cover cannot replace selection");
+    await front.locator(S.page(2)).click(); await waitCover(6);
+    assert.equal((await front.locator("[data-showcase-count]").textContent()).trim(), "01 / 06");
+   } finally { releaseSlow(); await front.unroute("**/cover-regression-*.png", coverRoute); }
+  });
   await check("封面轮播仅使用当前页项目，自动播放、暂停与跨页状态正确", async () => {
    await replaceState(seed); await front.emulateMedia({ reducedMotion: "no-preference" }); await front.setViewportSize({ width: 1440, height: 1000 });
    try {
     await openList(2, 6); await front.evaluate(() => { window.wongMotion.setPreferences({ reduce: false }); scrollTo(0, 0); }); await front.mouse.move(8, 8);
     await front.waitForFunction(() => Number(document.querySelector(".archive-stamp")?.dataset.coverIndex) >= 6 && document.querySelector("[data-cover-showcase]")?.getAttribute("aria-busy") !== "true");
+    assert.equal(await front.locator("[data-showcase-empty]").isHidden(), true);
+    assert.equal(await front.locator(".showcase-piece:visible").count(), 4);
     assert.match(await front.locator("[data-showcase-count]").textContent(), /\d{2} \/ 06/);
     const initial = await front.locator(".archive-stamp").getAttribute("data-cover-index");
     await front.waitForFunction(initial => document.querySelector(".archive-stamp")?.dataset.coverIndex !== initial, initial, { timeout: 7500 });
@@ -257,18 +298,26 @@ async function run() {
     await admin.locator("[data-project-photo-choice]").selectOption(id); await admin.locator('[data-project-photo-action="add"]').click();
    }
    assert.deepEqual(await admin.locator("[data-project-photo-row]").evaluateAll(rows => rows.map(row => row.dataset.projectPhotoRow)), ["test-photo-3", "test-photo-0"]);
+   await saveAdmin();
+   const editLinkedPhoto = async () => { await admin.locator('[data-project-photo-edit="test-photo-3"]').click(); await admin.locator('[data-bind="gallery.3.title"]').waitFor(); };
+   const returnToLinkedProject = async () => { await admin.locator('[data-return-project="test-project-1"]').click(); await admin.locator("[data-project-photos]").waitFor(); assert.equal(await admin.locator("[data-project-photo-project]").inputValue(), "1"); };
+   await editLinkedPhoto();
    await admin.locator('[data-bind="gallery.3.title"]').fill("项目内编辑的摄影记录");
+   await admin.locator("details.gallery-extra").filter({ has: admin.locator('[data-bind="gallery.3.description"]') }).locator("summary").click();
    await admin.locator('[data-bind="gallery.3.description"]').fill("项目内编辑的照片说明");
    await saveAdmin();
+   await returnToLinkedProject();
    const saved = (await state()).state;
    assert.deepEqual(saved.projects[1].photoIds, ["test-photo-3", "test-photo-0"]); assert.equal(saved.gallery.length, seed.gallery.length);
    assert.equal(saved.gallery[3].title, "项目内编辑的摄影记录"); assert.equal(saved.gallery[3].description, "项目内编辑的照片说明");
    const preview = new URL(await admin.locator("[data-project-detail-link]").getAttribute("href"), admin.url());
    assert.equal(preview.searchParams.get("project"), "test-project-1");
    await openDetail("test-project-1", 2); assert.deepEqual(await photoIds(), ["test-photo-3", "test-photo-0"]);
-   await admin.locator('[data-bind="gallery.3.status"]').selectOption("Draft"); await saveAdmin();
+   await editLinkedPhoto();
+   await admin.locator('[data-bind="gallery.3.status"]').selectOption("Draft"); await saveAdmin(); await returnToLinkedProject();
    await openDetail("test-project-1", 1); assert.deepEqual(await photoIds(), ["test-photo-0"]);
-   await admin.locator('[data-bind="gallery.3.status"]').selectOption("Published"); await saveAdmin();
+   await editLinkedPhoto();
+   await admin.locator('[data-bind="gallery.3.status"]').selectOption("Published"); await saveAdmin(); await returnToLinkedProject();
    await openDetail("test-project-1", 2); assert.deepEqual(await photoIds(), ["test-photo-3", "test-photo-0"]);
   });
   await check("后台照片排序、移出、清空与使用封面只改变当前项目关联", async () => {

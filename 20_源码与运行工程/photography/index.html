@@ -15,15 +15,15 @@
     <meta property="og:image" content="../Project/assets/project-edges-light.png" />
     <title>WonG - Photography</title>
     <link rel="icon" href="data:," />
-    <link rel="preload" as="image" href="../Project/assets/project-edges-light.png" />
-    <link rel="preload" as="image" href="../Home/assets/portrait.png" />
     <script>
       if (document.querySelector('meta[name="cms-mode"]')?.content === "cloud") {
         document.documentElement.dataset.cmsPending = "true";
       }
     </script>
     <script src="../shared/motion-preferences.js"></script>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=gallery-3" />
+    <link rel="stylesheet" href="light-table.css?v=4" />
+    <link rel="stylesheet" href="../shared/photo-explorer.css" />
     <link rel="stylesheet" href="../shared/effects.css" />
   <link rel="stylesheet" href="../shared/image-protection.css" />
   </head>
@@ -43,187 +43,192 @@
 
       <main id="photography" class="photography-page" data-page-mode="archive">
         <section class="photography-hero" aria-labelledby="photography-title">
-          <aside class="portrait-rail reveal-item" aria-label="Portrait collection marker">
-            <span aria-hidden="true"></span>
-            <p>Portrait Collection</p>
-            <strong>04</strong>
-            <span aria-hidden="true"></span>
-          </aside>
-
-          <div class="hero-copy reveal-item">
+          <div class="archive-heading">
             <h1 id="photography-title" data-page-title>Photography</h1>
-            <p class="page-path" data-page-path>/photography</p>
-            <p class="hero-description" data-hero-description>
-              A visual archive of moments and places.<br />
-              Images from different journeys and seasons, recorded in natural light.
-            </p>
-          </div>
-
-          <aside class="archive-meta reveal-item" aria-label="Archive metadata">
-            <span>Archive No.</span>
-            <strong data-archive-no>03</strong>
-            <span>Current time</span>
-            <b data-archive-updated><time data-photography-clock aria-label="Current Beijing date and time"></time></b>
-            <span>Based in</span>
-            <b data-archive-location>Shenzhen, China</b>
-          </aside>
-
-          <aside class="archive-stamp reveal-item" data-featured-showcase aria-label="Featured photography slideshow">
-            <span class="corner corner-top-left" aria-hidden="true"></span>
-            <span class="corner corner-top-right" aria-hidden="true"></span>
-            <span class="corner corner-bottom-left" aria-hidden="true"></span>
-            <span class="corner corner-bottom-right" aria-hidden="true"></span>
-            <button class="featured-showcase-stage" data-showcase-next type="button" aria-label="Next featured photograph" aria-busy="true">
-              <span class="featured-piece" hidden><img alt="" decoding="async" /></span>
-              <span class="featured-piece" hidden><img alt="" decoding="async" /></span>
-              <span class="featured-piece" hidden><img alt="" decoding="async" /></span>
-              <span class="featured-piece" hidden><img alt="" decoding="async" /></span>
-              <span class="featured-showcase-empty" data-showcase-empty>Loading featured photographs…</span>
+            <a class="archive-count" href="#photography-results" data-photography-jump="photos" aria-label="View photographs">
+              <span data-photo-count></span> <span aria-hidden="true">↓</span>
+            </a>
+            <button class="archive-toggle" type="button" data-archive-toggle aria-controls="archive-notes" aria-expanded="false">
+              <span data-archive-label>Featured</span> <span aria-hidden="true">+</span>
             </button>
-            <div class="featured-showcase-caption">
-              <span class="featured-showcase-title" data-showcase-title>Featured</span>
-              <span class="featured-showcase-count" data-showcase-count>00 / 00</span>
-              <button class="featured-showcase-toggle" data-showcase-toggle type="button" aria-label="Pause featured slideshow" aria-pressed="false">Ⅱ</button>
+          </div>
+          <div id="archive-notes" hidden>
+            <div class="archive-intro">
+              <aside class="portrait-rail reveal-item" aria-label="Portrait collection marker">
+                <span aria-hidden="true"></span>
+                <p>Portrait Collection</p>
+                <strong>04</strong>
+                <span aria-hidden="true"></span>
+              </aside>
+
+              <div class="hero-copy reveal-item">
+                <p class="page-path" data-page-path>/photography</p>
+                <p class="hero-description" data-hero-description>
+                  A visual archive of moments and places.<br />
+                  Images from different journeys and seasons, recorded in natural light.
+                </p>
+                <nav class="photography-shortcuts" aria-label="Browse photographs">
+                <a href="#photography-results" data-photography-jump="photos">View photographs <span aria-hidden="true">↓</span></a>
+                  <a href="#photography-categories" data-photography-jump="categories">Browse categories <span aria-hidden="true">↓</span></a>
+                  <a href="index.html" data-photography-overview hidden>All photographs <span aria-hidden="true">←</span></a>
+                </nav>
+              </div>
+
+              <aside class="archive-meta reveal-item" aria-label="Archive metadata">
+                <span>Archive No.</span>
+                <strong data-archive-no>03</strong>
+                <span>Current time</span>
+                <b data-archive-updated><time data-photography-clock aria-label="Current Beijing date and time"></time></b>
+                <span>Based in</span>
+                <b data-archive-location>Shenzhen, China</b>
+              </aside>
+
+              <aside class="archive-stamp reveal-item" data-featured-showcase aria-label="Featured photography slideshow">
+                <span class="corner corner-top-left" aria-hidden="true"></span>
+                <span class="corner corner-top-right" aria-hidden="true"></span>
+                <span class="corner corner-bottom-left" aria-hidden="true"></span>
+                <span class="corner corner-bottom-right" aria-hidden="true"></span>
+                <button class="featured-showcase-stage" data-showcase-next type="button" aria-label="Next featured photograph" aria-busy="true">
+                  <span class="featured-piece" hidden><img alt="" decoding="async" /></span>
+                  <span class="featured-piece" hidden><img alt="" decoding="async" /></span>
+                  <span class="featured-piece" hidden><img alt="" decoding="async" /></span>
+                  <span class="featured-piece" hidden><img alt="" decoding="async" /></span>
+                  <span class="featured-showcase-empty" data-showcase-empty>Loading featured photographs…</span>
+                </button>
+                <div class="featured-showcase-caption">
+                  <span class="featured-showcase-title" data-showcase-title>Featured</span>
+                  <span class="featured-showcase-count" data-showcase-count>00 / 00</span>
+                  <button class="featured-showcase-toggle" data-showcase-toggle type="button" aria-label="Pause featured slideshow" aria-pressed="false">Ⅱ</button>
+                </div>
+              </aside>
+
+              <figure class="portrait-cover reveal-item">
+                <img
+                  data-cms-lazy-src="../Project/assets/project-seen-silence.png"
+                  alt="Portrait collection cover in soft natural window light"
+                  width="287"
+                  height="218"
+                  decoding="async"
+                />
+                <figcaption>
+                  <span><b>Year</b> 2024</span>
+                  <span><b>Light</b> Natural Light</span>
+                  <span><b>Location</b> Shenzhen, China</span>
+                </figcaption>
+              </figure>
             </div>
-          </aside>
+            <section class="featured-section reveal-section" aria-labelledby="featured-title">
+              <div class="section-label">
+                <h2 id="featured-title">Featured</h2>
+                <button class="star-button" type="button" data-focus-featured aria-label="Open featured photo">
+                  <span aria-hidden="true">&#9734;</span>
+                </button>
+              </div>
 
-          <figure class="portrait-cover reveal-item">
-            <img
-              src="../Project/assets/project-seen-silence.png"
-              alt="Portrait collection cover in soft natural window light"
-              width="287"
-              height="218"
-              decoding="async"
-            />
-            <figcaption>
-              <span><b>Year</b> 2024</span>
-              <span><b>Light</b> Natural Light</span>
-              <span><b>Location</b> Shenzhen, China</span>
-            </figcaption>
-          </figure>
+              <div class="featured-rail" data-featured-rail aria-label="Featured photography rail"></div>
 
+              <div class="rail-controls" aria-label="Featured rail controls">
+                <button type="button" data-featured-prev aria-label="Previous featured photo">&larr;</button>
+                <button type="button" data-featured-next aria-label="Next featured photo">&rarr;</button>
+              </div>
+            </section>
+          </div>
         </section>
 
-        <section class="archive-toolbar reveal-item" aria-label="Photography sort and view controls">
-          <div class="sort-controls">
-            <label for="photo-sort">Sort by:</label>
-            <select id="photo-sort" data-sort>
-              <option value="latest">Latest</option>
-              <option value="oldest">Oldest</option>
-              <option value="title">Title</option>
-            </select>
+        <div class="archive-controls">
+          <section id="photography-categories" class="category-section" aria-labelledby="categories-title" tabindex="-1">
+            <h2 class="sr-only" id="categories-title">Categories</h2>
+            <button type="button" class="all-works" data-filter-shortcut="">All works</button>
+            <select class="category-picker" data-category-picker aria-labelledby="categories-title"></select>
+            <div class="category-grid">
+              <button class="category-card" type="button" data-filter-shortcut="portrait">
+                <img
+                  alt="Portrait collection preview"
+                  width="287"
+                  height="218"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <span>
+                  <strong>Portrait</strong>
+                  <small>128 images</small>
+                </span>
+              </button>
+
+              <button class="category-card" type="button" data-filter-shortcut="landscape">
+                <img
+                  alt="Landscape collection preview"
+                  width="386"
+                  height="242"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <span>
+                  <strong>Landscape</strong>
+                  <small>156 images</small>
+                </span>
+              </button>
+
+              <button class="category-card" type="button" data-filter-shortcut="city-humanity">
+                <img
+                  alt="City humanity collection preview"
+                  width="292"
+                  height="213"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <span>
+                  <strong>City Humanity</strong>
+                  <small>214 images</small>
+                </span>
+              </button>
+
+              <button class="category-card" type="button" data-filter-shortcut="personal">
+                <img
+                  alt="Personal collection preview"
+                  width="206"
+                  height="199"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <span>
+                  <strong>Personal</strong>
+                  <small>92 images</small>
+                </span>
+              </button>
+            </div>
+          </section>
+          <section class="archive-toolbar" aria-label="Photography sort and view controls">
+            <div class="sort-controls">
+              <label for="photo-sort">Sort by:</label>
+              <select id="photo-sort" data-sort>
+                <option value="latest">Latest</option>
+                <option value="oldest">Oldest</option>
+                <option value="title">Title</option>
+              </select>
+            </div>
+            <div data-explorer-tools></div>
             <div class="view-toggle" role="group" aria-label="Toggle gallery view">
-              <button class="is-active" type="button" data-view="grid" aria-label="Grid view" aria-pressed="true">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />
-                </svg>
-              </button>
-              <button type="button" data-view="list" aria-label="List view" aria-pressed="false">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 7h14M5 12h14M5 17h14" />
-                </svg>
-              </button>
+              <button class="is-active" type="button" data-view="grid" aria-label="Grid view" aria-pressed="true">Grid</button>
+              <button type="button" data-view="list" aria-label="List view" aria-pressed="false">List</button>
+              <button type="button" data-view="table" aria-label="Light table view" aria-pressed="false">Light table</button>
             </div>
-          </div>
-        </section>
-
-        <section class="category-section reveal-section" aria-labelledby="categories-title">
-          <div class="section-label">
-            <h2 id="categories-title">Categories</h2>
-            <span aria-hidden="true">/</span>
-          </div>
-
-          <div class="category-grid">
-            <button class="category-card" type="button" data-filter-shortcut="portrait">
-              <img
-                src="../Home/assets/portrait.png"
-                alt="Portrait collection preview"
-                width="287"
-                height="218"
-                loading="lazy"
-                decoding="async"
-              />
-              <span>
-                <strong>Portrait</strong>
-                <small>128 images</small>
-              </span>
-            </button>
-
-            <button class="category-card" type="button" data-filter-shortcut="landscape">
-              <img
-                src="../Project/assets/project-edges-light.png"
-                alt="Landscape collection preview"
-                width="386"
-                height="242"
-                loading="lazy"
-                decoding="async"
-              />
-              <span>
-                <strong>Landscape</strong>
-                <small>156 images</small>
-              </span>
-            </button>
-
-            <button class="category-card" type="button" data-filter-shortcut="city-humanity">
-              <img
-                src="../Project/assets/project-city-rhythm.png"
-                alt="City humanity collection preview"
-                width="292"
-                height="213"
-                loading="lazy"
-                decoding="async"
-              />
-              <span>
-                <strong>City Humanity</strong>
-                <small>214 images</small>
-              </span>
-            </button>
-
-            <button class="category-card" type="button" data-filter-shortcut="personal">
-              <img
-                src="../Home/assets/personal.png"
-                alt="Personal collection preview"
-                width="206"
-                height="199"
-                loading="lazy"
-                decoding="async"
-              />
-              <span>
-                <strong>Personal</strong>
-                <small>92 images</small>
-              </span>
-            </button>
-          </div>
-        </section>
-
-        <section class="featured-section reveal-section" aria-labelledby="featured-title">
-          <div class="section-label">
-            <h2 id="featured-title">Featured</h2>
-            <button class="star-button" type="button" data-focus-featured aria-label="Open featured photo">
-              <span aria-hidden="true">&#9734;</span>
-            </button>
-          </div>
-
-          <div class="featured-rail" data-featured-rail aria-label="Featured photography rail"></div>
-
-          <div class="rail-controls" aria-label="Featured rail controls">
-            <button type="button" data-featured-prev aria-label="Previous featured photo">&larr;</button>
-            <button type="button" data-featured-next aria-label="Next featured photo">&rarr;</button>
-          </div>
-        </section>
+          </section>
+        </div>
 
         <section class="gallery-section reveal-section" aria-labelledby="gallery-title">
           <h2 id="gallery-title" class="sr-only">Photography works</h2>
 
+          <section class="light-table" data-light-table hidden aria-label="Light table"></section>
           <div class="gallery-layout">
             <div class="gallery-results" data-gallery-results>
-              <div id="photography-results" class="gallery-grid" data-gallery-grid aria-live="polite"></div>
+              <div id="photography-results" class="gallery-grid" data-gallery-grid aria-live="polite" tabindex="-1"></div>
               <nav class="gallery-pagination" data-gallery-pagination aria-label="Photography gallery pages"></nav>
             </div>
 
-            <aside class="detail-panel" data-detail-panel tabindex="-1" aria-label="Selected photo details">
+            <aside id="photo-detail-panel" class="detail-panel" data-detail-panel tabindex="-1" aria-label="Selected photo details" hidden>
               <button class="detail-close" type="button" data-detail-close aria-label="Close photo details">&times;</button>
-              <img data-detail-image src="../Project/assets/project-edges-light.png" alt="Coastline" width="386" height="242" />
+              <img data-detail-image alt="Coastline" width="386" height="242" />
               <div class="detail-heading">
                 <div>
                   <h3 data-detail-title>Coastline</h3>
@@ -321,7 +326,9 @@
   <script src="../shared/image-protection.js" defer></script>
   <script src="../shared/cms-data.js" defer></script>
   <script src="../shared/site-analytics.js" defer></script>
-    <script src="script.js" defer></script>
+    <script src="../shared/photo-explorer.js" defer></script>
+    <script src="light-table.js?v=4" defer></script>
+    <script src="script.js?v=gallery-3" defer></script>
     <script src="../shared/effects.js" defer></script>
   </body>
 </html>

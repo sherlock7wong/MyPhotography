@@ -19,6 +19,13 @@
       return url.href;
     } catch (_) { return ""; }
   }
+  function canonicalHttpUrl(value, base) {
+    const href = httpUrl(value, base);
+    if (!href) return "";
+    const url = new URL(href);
+    url.pathname = url.pathname.replace(/\/index\.html$/i, "/").replace(/^\/Project\/detail\.html$/i, "/Project/detail");
+    return url.href;
+  }
   function routePage(pathname, search = "") {
     const path = text(pathname).toLowerCase();
     let page;
@@ -59,10 +66,10 @@
       const title=project?first(project.seoTitle,first(project.title,'Untitled Project')+' - '+brand+' - Projects'):first(labels.detailMissingTitle,'Project unavailable')+' - '+brand;
       const description=project?first(project.seoDescription,project.description,fallback.description,site.seoDescription):first(labels.detailMissingText,'This project is unavailable or has not been published.');
       const siteCanonical=httpUrl(site.canonicalUrl,assetBase||undefined);const origin=siteCanonical?new URL(siteCanonical).origin:requestUrl?.origin;
-      const canonical=origin?new URL(project?'/Project/detail.html':paths.projects,origin):null;if(canonical&&project)canonical.searchParams.set('project',text(project.id));
-      const canonicalUrl=project&&httpUrl(project.canonicalUrl,assetBase||undefined)||canonical?.href||'';
+      const canonical=origin?new URL(project?'/Project/detail':paths.projects,origin):null;if(canonical&&project)canonical.searchParams.set('project',text(project.id));
+      const canonicalUrl=canonicalHttpUrl(project&&project.canonicalUrl,assetBase||undefined)||canonicalHttpUrl(canonical?.href)||'';
       const image=project?[project.ogImage,project.coverImage,site.ogImage].map(value=>httpUrl(value,assetBase||undefined)).find(Boolean)||'':'';
-      return {title,description,image,canonicalUrl,ogUrl:canonicalUrl,type:'website',seoEnabled:data?.componentVisibility?.global?.['SEO Meta']!==false,ogEnabled:data?.componentVisibility?.global?.['Open Graph Meta']!==false};
+      return {title,description,image,canonicalUrl,ogUrl:canonicalUrl,type:'website',notFound:!project,seoEnabled:data?.componentVisibility?.global?.['SEO Meta']!==false,ogEnabled:data?.componentVisibility?.global?.['Open Graph Meta']!==false};
     }
     const requestedCategory = text(options.categoryId);
     const categories = Array.isArray(data?.categories) ? data.categories : [];
@@ -80,8 +87,8 @@
     const canonicalBase = siteCanonical ? new URL(siteCanonical).origin : publicUrl?.origin;
     const defaultCanonical = canonicalBase && paths[page] ? new URL(paths[page], canonicalBase) : null;
     if (defaultCanonical && category) defaultCanonical.searchParams.set("category", text(category.id));
-    const explicitCanonical = [categorySeo.canonicalUrl, collection.canonicalUrl, pageSeo.canonicalUrl, fallback.canonicalUrl].map(value => httpUrl(value, assetBase || undefined)).find(Boolean);
-    const canonicalUrl = explicitCanonical || defaultCanonical?.href || "";
+    const explicitCanonical = [categorySeo.canonicalUrl, collection.canonicalUrl, pageSeo.canonicalUrl, fallback.canonicalUrl].map(value => canonicalHttpUrl(value, assetBase || undefined)).find(Boolean);
+    const canonicalUrl = explicitCanonical || canonicalHttpUrl(defaultCanonical?.href) || "";
     const image = [categorySeo.ogImage, collection.ogImage, collection.image, category?.heroImage, category?.coverImage, pageSeo.ogImage, fallback.ogImage, fallback.image, site.ogImage, "../Home/assets/photographer.png"].map(value => httpUrl(value, assetBase || undefined)).find(Boolean) || "";
     return { title, description, image, canonicalUrl, ogUrl: canonicalUrl || publicUrl?.href || "", type: first(collection.type, fallback.type, "website"), seoEnabled: settings && data?.componentVisibility?.global?.["SEO Meta"] !== false, ogEnabled: data?.componentVisibility?.global?.["Open Graph Meta"] !== false };
   }

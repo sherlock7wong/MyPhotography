@@ -49,7 +49,9 @@
       transition: ["shared", "iris", "curtain"].includes(patch.transition) ? patch.transition : preferences.transition,
       reduce: typeof patch.reduce === "boolean" ? patch.reduce : preferences.reduce
     };
-    try { localStorage.setItem(key, JSON.stringify(preferences)); } catch (_) { /* Session preference still works. */ }
+    if (!window.cmsStore?.isDraftPreview) {
+      try { localStorage.setItem(key, JSON.stringify(preferences)); } catch (_) { /* Session preference still works. */ }
+    }
     apply();
   }
 

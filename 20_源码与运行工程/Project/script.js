@@ -48,13 +48,16 @@
       ["78% 72%, 58% 34%, 95% 27%, 100% 73%", "5% 79%, 0% 21%, 100% 16%, 95% 83%", "0% 85%, 5% 14%, 100% 3%, 95% 95%", "0% 77%, 5% 18%, 47% 21%, 32% 67%"]
     ];
     const loaded = new Map();
+    const onlineRecovered = new Set();
     let timer;
     let request = 0;
     let currentIndex = -1;
+    let currentLoaded = false;
     let requestedIndex = -1;
     let morph = -1;
     let loading = false;
     let paused = false;
+    let resumed = false;
     let hovered = false;
     let focused = false;
     let inView = false;
@@ -64,8 +67,8 @@
     function refreshPlayback() {
       clearTimeout(timer);
       const allowed = motionAllowed();
-      const playing = entries.length > 1 && currentIndex >= 0 && !loading && !paused
-        && !hovered && !focused && inView && !document.hidden && !root.hidden && allowed;
+      const playing = entries.length > 1 && currentIndex >= 0 && currentLoaded && !loading && !paused
+        && (resumed || !hovered && !focused) && inView && !document.hidden && !root.hidden && allowed;
       toggle.disabled = entries.length < 2 || !allowed;
       toggle.setAttribute("aria-pressed", String(paused));
       const label = !allowed ? "Automatic playback off · reduced motion"
@@ -77,62 +80,75 @@
       if (playing) timer = setTimeout(() => selectProject((currentIndex + 1) % entries.length), 4200);
     }
 
-    function loadCover(src) {
-      if (!loaded.has(src)) {
-        loaded.set(src, new Promise(resolve => {
+    async function loadCover(src, options = {}) {
+      if (!src || options.isCurrent && !options.isCurrent()) return { success: false, src };
+      if (loaded.has(src)) return { success: true, src };
+      const result = typeof window.cmsStore.preloadPhoto === "function"
+        ? await window.cmsStore.preloadPhoto(src, options)
+        : await new Promise(resolve => {
           const image = new Image();
           const finish = success => {
             clearTimeout(timeout);
             image.onload = image.onerror = null;
-            resolve(success);
+            resolve({ success, src });
           };
-          const timeout = setTimeout(() => { finish(false); image.src = ""; }, 10000);
+          const timeout = setTimeout(() => { finish(false); image.src = ""; }, 25000);
           image.onload = () => finish(image.naturalWidth > 0);
           image.onerror = () => finish(false);
           image.src = src;
-        }));
-      }
-      return loaded.get(src);
+        });
+      if (result.success && result.src === src) loaded.set(src, true);
+      return result;
     }
 
     async function show(index) {
       if (!entries.length) return;
-      if (index === currentIndex && !loading) { refreshPlayback(); return; }
+      if (index === currentIndex && currentLoaded && !loading) { refreshPlayback(); return; }
       requestedIndex = index;
       const token = ++request;
       loading = true;
+      currentLoaded = false;
+      pieces.forEach(piece => { piece.hidden = true; });
+      empty.hidden = false;
+      empty.textContent = "Loading cover…";
       stage.setAttribute("aria-busy", "true");
       refreshPlayback();
       const entry = entries[index];
-      const success = await loadCover(entry.src);
+      const preferred = window.cmsStore.webPhotoFor?.(entry.src, stage) || entry.src;
+      const { success, src: source } = await loadCover(preferred, { fallback: entry.src, anchor: stage, priority: "high", isCurrent: () => token === request && stage.isConnected });
       if (token !== request) return;
       currentIndex = index;
+      currentLoaded = success;
       morph = (morph + 1) % shapes.length;
       pieces.forEach((piece, i) => {
         piece.hidden = !success;
         if (success) {
-          piece.querySelector("img").src = entry.src;
+          piece.querySelector("img").src = source;
           piece.style.clipPath = "polygon(" + shapes[morph][i] + ")";
         }
       });
       empty.hidden = success;
-      empty.textContent = "Cover unavailable.";
+      empty.textContent = "Cover temporarily unavailable. Select to retry.";
       title.textContent = entry.title;
       count.textContent = format(index + 1) + " / " + format(entries.length);
-      stage.disabled = entries.length < 2;
-      stage.setAttribute("aria-label", "Project cover: " + entry.title + (entries.length > 1 ? ". Show next project." : "."));
+      stage.disabled = entries.length < 2 && success;
+      stage.setAttribute("aria-label", "Project cover: " + entry.title + (!success ? ". Retry cover." : entries.length > 1 ? ". Show next project." : "."));
       stage.removeAttribute("aria-busy");
       root.dataset.coverIndex = String(entry.index);
       loading = false;
       refreshPlayback();
-      if (entries.length > 1) loadCover(entries[(index + 1) % entries.length].src);
     }
 
     function setEntries(cards) {
       clearTimeout(timer);
       ++request; // A late image from the previous page must not replace this page.
-      entries = cards.map(card => ({ title: card.querySelector("h3").textContent, src: card.querySelector("img").src, index: Number(card.dataset.index) }));
+      entries = cards.map(card => {
+        const image = card.querySelector("img");
+        // Lazy cards may not have a src yet; use their current intended source.
+        return { title: card.querySelector("h3").textContent, src: image.dataset.cmsPhotoDisplay || image.dataset.cmsLazySrc || image.getAttribute("src") || "", index: Number(card.dataset.index) };
+      });
       currentIndex = requestedIndex = -1;
+      currentLoaded = false;
       loading = false;
       stage.removeAttribute("aria-busy");
       pieces.forEach(piece => { piece.hidden = true; });
@@ -140,13 +156,24 @@
       if (!entries.length) { title.textContent = "Projects collection"; count.textContent = "00 / 00"; stage.disabled = true; }
       refreshPlayback();
     }
-    stage.addEventListener("click", () => selectProject((Math.max(0, requestedIndex) + 1) % entries.length));
-    toggle.addEventListener("click", () => { paused = !paused; refreshPlayback(); });
+    stage.addEventListener("click", () => {
+      if (!loading && currentIndex >= 0 && !currentLoaded) { onlineRecovered.delete(entries[currentIndex]?.src); void show(currentIndex); }
+      else if (entries.length > 1) selectProject((Math.max(0, requestedIndex) + 1) % entries.length);
+    });
+    window.addEventListener("wong:photoretry", event => {
+      if (!stage.isConnected || currentIndex < 0 || currentLoaded || loading) return;
+      const source = entries[currentIndex]?.src;
+      if (event.detail?.online) { if (onlineRecovered.has(source)) return; onlineRecovered.add(source); }
+      else onlineRecovered.delete(source);
+      void show(currentIndex);
+    });
+    // Explicit play takes priority over the hover and focus from this same click.
+    toggle.addEventListener("click", () => { paused = !paused; resumed = !paused; refreshPlayback(); });
     root.addEventListener("pointerenter", event => {
-      if (event.pointerType !== "touch") { hovered = true; refreshPlayback(); }
+      if (event.pointerType !== "touch") { hovered = true; resumed = false; refreshPlayback(); }
     });
     root.addEventListener("pointerleave", () => { hovered = false; refreshPlayback(); });
-    root.addEventListener("focusin", () => { focused = true; refreshPlayback(); });
+    root.addEventListener("focusin", () => { focused = true; resumed = false; refreshPlayback(); });
     root.addEventListener("focusout", event => { focused = root.contains(event.relatedTarget); refreshPlayback(); });
     document.addEventListener("visibilitychange", refreshPlayback);
     window.addEventListener("wong:motionchange", refreshPlayback);
@@ -164,7 +191,28 @@
     return { show, setEntries };
   }
 
-  if (!cmsData || !cmsRender || !window.projectCollections) return;
+  if (!cmsData || !cmsRender || !window.projectCollections) {
+    if (window.cmsStore?.mode !== "cloud") for (const image of document.querySelectorAll("img[data-preview-src]")) image.src = image.dataset.previewSrc;
+    return;
+  }
+  const introToggle = document.querySelector(".project-intro-toggle");
+  const intro = document.querySelector("#project-intro");
+  if (introToggle && intro) {
+    intro.classList.add("is-collapsible");
+    const updateIntro = () => {
+      introToggle.hidden = !intro.classList.contains("is-expanded") && intro.scrollHeight <= intro.clientHeight + 1;
+    };
+    if ("ResizeObserver" in window) new ResizeObserver(updateIntro).observe(intro);
+    else window.addEventListener("resize", updateIntro);
+    requestAnimationFrame(updateIntro);
+    introToggle.addEventListener("click", () => {
+      const expanded = introToggle.getAttribute("aria-expanded") !== "true";
+      introToggle.setAttribute("aria-expanded", String(expanded));
+      introToggle.textContent = expanded ? "Read less" : "Read more";
+      intro.classList.toggle("is-expanded", expanded);
+      updateIntro();
+    });
+  }
   const collections = window.projectCollections;
   const projects = Array.isArray(cmsData.projects) ? cmsData.projects : [];
   const settings = cmsData.settings || {};
@@ -180,6 +228,7 @@
   const nextButton = document.querySelector("[data-project-next]");
   const number = value => String(value).padStart(2, "0");
   const imageUrl = value => window.cmsPages.safeUrl(value, true) || cmsRender.defaultImage;
+  const projectYear = project => String(project.year || "").trim().replace(/^year to be added$/i, "");
   let cards = [], nodes = [], currentPage = 1;
   let activeIndex = Math.max(0, projects.findIndex(project => project.id === settings.projectsDefaultId));
   if (!grid) return;
@@ -201,6 +250,7 @@
   }
   function renderPagination() {
     if (!pagination) return;
+    pagination.hidden = pageCount < 2;
     const start = (currentPage - 1) * pageSize;
     const summary = document.createElement("span");
     summary.className = "gallery-page-summary";
@@ -237,26 +287,40 @@
       rail.hidden = !batch.length;
       rail.innerHTML = batch.map((project, localIndex) => {
         const index = start + localIndex;
-        return '<button class="rail-node" type="button" data-project-node="' + index + '" aria-label="Select project ' + (index + 1) + ': ' + cmsRender.escapeAttr(project.title || "Untitled Project") + '" aria-controls="' + cmsRender.escapeAttr(project.id) + '"><span class="rail-node-number">' + number(index + 1) + '</span><span class="rail-node-title">' + cmsRender.escapeHtml(project.title || "Untitled Project") + '</span><span class="rail-node-year">' + cmsRender.escapeHtml(project.year || "Year to be added") + '</span></button>';
+        const year = projectYear(project);
+        return '<button class="rail-node" type="button" data-project-node="' + index + '" aria-label="Select project ' + (index + 1) + ': ' + cmsRender.escapeAttr(project.title || "Untitled Project") + '" aria-controls="' + cmsRender.escapeAttr(project.id) + '"><span class="rail-node-number">' + number(index + 1) + '</span><span class="rail-node-title">' + cmsRender.escapeHtml(project.title || "Untitled Project") + '</span>' + (year ? '<span class="rail-node-year">' + cmsRender.escapeHtml(year) + '</span>' : '') + '</button>';
       }).join("");
     }
     grid.innerHTML = batch.map((project, localIndex) => {
       const index = start + localIndex;
       const theme = project.theme || (project.categoryIds || []).map(id => categories.get(id)).filter(Boolean).join(" / ") || "Photography";
       const href = cmsRender.escapeAttr(window.cmsPages.safeUrl(collections.detailUrl(project.id, currentPage)));
+      const location = String(project.location || "").trim();
+      const year = projectYear(project);
+      const count = collections.photos(cmsData, project).length;
+      const label = String(project.linkLabel || "").trim();
+      const link = label && !/^view collection$/i.test(label) ? label
+        : !count ? "Project notes" : count === 1 ? "View photograph" : "View collection";
+      const description = String(project.description || "").trim();
+      const fact = (label, value) => '<div' + (value ? '' : ' hidden') + '><dt>' + label + '</dt><dd>' + cmsRender.escapeHtml(value) + '</dd></div>';
+      const facts = location || year ? '<dl class="project-meta">' + fact("Location", location) + fact("Year", year) + '</dl>' : '';
       return '<article class="project-card" id="' + cmsRender.escapeAttr(project.id) + '" data-project-card data-project-id="' + cmsRender.escapeAttr(project.id) + '" data-index="' + index + '" tabindex="0">'
         + '<p class="project-card-index" aria-hidden="true"><span>Project ' + number(index + 1) + '</span><span class="project-selected-label">Selected</span></p>'
-        + '<a class="project-cover-link" href="' + href + '" aria-label="' + cmsRender.escapeAttr(project.title || "Untitled Project") + '"><img src="' + cmsRender.escapeAttr(imageUrl(project.coverImage)) + '" alt="' + cmsRender.escapeAttr(project.coverAlt || project.title || "Project cover") + '" width="386" height="290" loading="' + (index === activeIndex ? "eager" : "lazy") + '" decoding="async" /></a>'
+        + '<a class="project-cover-link" href="' + href + '" aria-label="' + cmsRender.escapeAttr(project.title || "Untitled Project") + '"><img data-cms-lazy-src="' + cmsRender.escapeAttr(imageUrl(project.coverImage)) + '" alt="' + cmsRender.escapeAttr(project.coverAlt || project.title || "Project cover") + '" width="386" height="290" loading="lazy" decoding="async" /></a>'
         + '<div class="project-card-body"><h3><a href="' + href + '">' + cmsRender.escapeHtml(project.title || "Untitled Project") + '</a></h3>'
-        + '<p class="project-tag">' + cmsRender.escapeHtml(theme) + '</p><dl class="project-meta"><div><dt>Location</dt><dd>' + cmsRender.escapeHtml(project.location || "To be added") + '</dd></div><div><dt>Year</dt><dd>' + cmsRender.escapeHtml(project.year || "To be added") + '</dd></div></dl>'
-        + '<p class="project-summary">' + cmsRender.escapeHtml(project.description || "Project description to be added.") + '</p>'
-        + '<a class="view-link" href="' + href + '">' + cmsRender.escapeHtml(project.linkLabel || "View Collection") + ' <span aria-hidden="true">→</span></a></div></article>';
+        + '<p class="project-tag">' + cmsRender.escapeHtml(theme) + '</p>' + facts
+        + (description ? '<p class="project-summary">' + cmsRender.escapeHtml(description) + '</p>' : '')
+        + '<div class="project-card-actions"><a class="view-link" href="' + href + '">' + cmsRender.escapeHtml(link) + ' <span aria-hidden="true">→</span></a>'
+        + (count > 1 ? '<a class="book-link" href="' + href + '&amp;view=book">Photobook <span aria-hidden="true">↗</span></a>' : '')
+        + '</div></div></article>';
     }).join("");
     if (!batch.length) grid.innerHTML = '<p class="project-empty">No projects to display.</p>';
     cards = Array.from(grid.querySelectorAll("[data-project-card]"));
     nodes = Array.from(rail?.querySelectorAll("[data-project-node]") || []);
     if (prevButton) prevButton.disabled = projects.length < 2;
     if (nextButton) nextButton.disabled = projects.length < 2;
+    document.querySelector(".project-controls").hidden = !projects.length;
+    document.querySelector(".archive-stamp").hidden = !projects.length;
     renderPagination(); window.cmsPages?.apply("projects"); showcase?.setEntries(cards);
     if (batch.length) setActiveProject(activeIndex); else if (position) position.textContent = "00 / 00";
   }

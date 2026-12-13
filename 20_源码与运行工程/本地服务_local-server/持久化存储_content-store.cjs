@@ -6,7 +6,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
 const queues = new Map();
 const clone = value => structuredClone(value);
-function failure(status, message) { return Object.assign(new Error(message), { status }); }
+function failure(status, message, code) { return Object.assign(new Error(message), { status, ...(code ? { code } : {}) }); }
 function isObject(value) { return Boolean(value && typeof value === "object" && !Array.isArray(value)); }
 
 function validateState(state, status = 400) {
@@ -146,24 +146,32 @@ function createStore({ dataDir, seed }) {
     return serial(async () => {
       const previous = await load();
       if (previous.document.version !== version) throw failure(409, "本地服务已有更新，本次没有覆盖；请导出草稿后重新读取。");
-      const document = { schema: 1, version: version + 1, updatedAt: new Date().toISOString(), state: clone(state) };
+      const document = { ...previous.document, version: version + 1, updatedAt: new Date().toISOString(), state: clone(state) };
       await writeAtomic(document, previous);
       return { version: document.version };
     });
   }
-  function addMessage(record) {
+  function addMessage(record, requestId) {
     return serial(async () => {
       const previous = await load();
-      const state = clone(previous.document.state);
-      if (state.settings?.integrations?.contactEnabled === false) throw failure(503, "留言提交已暂停，请使用页面上的其他联系方式。");
+      const { state: previousState, contactReceipts = {} } = previous.document;
+      const digest = createHash("sha256").update(JSON.stringify([record.name, record.email, record.message, record.projectType])).digest("hex");
+      const receipt = requestId && contactReceipts[requestId];
+      if (receipt) {
+        if (receipt.digest !== digest) throw failure(409, "此提交编号已用于另一条留言。", "CONTACT_REQUEST_CONFLICT");
+        return { id: receipt.id, duplicate: true };
+      }
+      const state = clone(previousState);
+      if (state.settings?.integrations?.contactEnabled === false) throw failure(503, "留言提交已暂停，请使用页面上的其他联系方式。", "CONTACT_PAUSED");
       const min = Math.max(12, Math.min(5000, Number(state.settings?.contactForm?.minLength) || 12));
       const max = Math.max(min, Math.min(5000, Number(state.settings?.contactForm?.maxLength) || 5000));
       if (record.message.length < min || record.message.length > max) throw failure(400, `留言须为 ${min} 至 ${max} 字符。`);
       state.messages = Array.isArray(state.messages) ? state.messages : [];
       state.messages.unshift(clone(record));
-      const document = { schema: 1, version: previous.document.version + 1, updatedAt: new Date().toISOString(), state };
+      const document = { ...previous.document, version: previous.document.version + 1, updatedAt: new Date().toISOString(), state };
+      if (requestId) document.contactReceipts = { ...contactReceipts, [requestId]: { id: record.id, digest } };
       await writeAtomic(document, previous);
-      return { version: document.version };
+      return { version: document.version, id: record.id, duplicate: false };
     });
   }
   function deleteMessage(id, version) {
@@ -175,7 +183,7 @@ function createStore({ dataDir, seed }) {
       const messages = Array.isArray(state.messages) ? state.messages : [];
       if (!messages.some(message => String(message.id) === id)) throw failure(404, "此留言不存在，本次未删除其他数据。");
       state.messages = messages.filter(message => String(message.id) !== id);
-      const document = { schema: 1, version: version + 1, updatedAt: new Date().toISOString(), state };
+      const document = { ...previous.document, version: version + 1, updatedAt: new Date().toISOString(), state };
       await writeAtomic(document, previous);
       return { deleted: true, id, state: clone(state), version: document.version };
     });

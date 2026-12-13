@@ -59,7 +59,7 @@
     projects: { label: "项目页", url: "../Project/index.html", hint: "管理项目卡片与每个项目的照片清单。列表每页最多 6 个，点击进入独立项目详情；照片支持选择、上传、编辑和排序。日期自动显示北京时间当天。", groups: [
       group("页标题与展览", [text("title", "页面标题", "#projects-title"), text("path", "路径装饰文字", ".page-path"), long("intro", "页面介绍", ".hero-description"), text("exhibitionTitle", "项目展览标题", "#exhibition-title"),text("projectLocationLabel","项目卡片地点标签",".project-meta > div:nth-child(1) dt"),text("projectYearLabel","项目卡片年份标签",".project-meta > div:nth-child(2) dt")]), group("项目详情与分页文字", [text("detailBackText","返回项目列表文字","[data-project-back-label]",{default:"All projects"}),text("detailTotalLabel","详情照片总数标签","[data-project-total-label]",{default:"Photographs"}),text("detailPagesLabel","详情页码标签","[data-project-pages-label]",{default:"Pages"}),text("detailBrowseText","详情浏览入口文字","[data-project-browse-label]",{default:"Browse photographs"}),text("detailIndexLabel","详情胶片页索引标签","[data-project-page-index-label]",{default:"Page index"}),text("detailNotesTitle","项目介绍折叠标题","[data-project-notes-label]",{default:"Project notes"}),text("detailFilmLabel","大图胶片片名标签","[data-project-film-label]",{default:"Projects"}),text("detailImageLoadingText","大图加载提示","[data-project-image-loading]",{default:"Loading photograph…"}),text("detailImageErrorText","大图加载失败提示","[data-project-image-error]",{default:"This photograph could not be loaded."}),text("detailSwitchLabel","项目切换标签","[data-project-switch-label]",{default:"Projects"}),text("detailCollectionTitle","照片区标题","[data-project-collection-title]",{default:"Project photographs"}),text("detailPhotoUnit","照片数量单位","[data-project-photo-unit]",{default:"images"}),text("detailEmptyText","无照片提示","[data-project-photos-empty]",{default:"No photographs have been added to this project yet."}),text("detailMissingTitle","项目不存在标题","[data-project-missing-title]",{default:"Project unavailable"}),text("detailMissingText","项目不存在说明","[data-project-missing-text]",{default:"This project is unavailable or has not been published."}),text("detailLocationLabel","详情地点标签","[data-project-location-label]",{default:"Location"}),text("detailYearLabel","详情年份标签","[data-project-year-label]",{default:"Year"}),text("detailCloseText","关闭大图文字","[data-project-lightbox-close]",{default:"Close"}),text("detailPrevText","上一张文字","[data-project-lightbox-prev]",{default:"← Prev"}),text("detailNextText","下一张文字","[data-project-lightbox-next]",{default:"Next →"}),text("pagePrevText","项目与照片上一页文字","[data-project-page=\"prev\"],[data-project-photo-page=\"prev\"]",{default:"← Prev"}),text("pageNextText","项目与照片下一页文字","[data-project-page=\"next\"],[data-project-photo-page=\"next\"]",{default:"Next →"}),text("projectUnit","项目数量单位","[data-project-unit]",{default:"projects"})]), archive(true, true), footer()
     ], components: { "Projects Hero": ["页头", ".projects-hero"], "Archive Meta": ["档案信息", ".archive-meta"], "Archive Stamp": ["项目封面切换", ".archive-stamp"], "Project Exhibition": ["项目展览", ".project-exhibition"], "Project Cards": ["项目卡片", "[data-project-list]"], "Footer": ["页脚", "footer"] } },
-    photography: { label: "摄影页", url: "../photography/index.html", hint: "摄影总览与分类页使用同一套作品；日期时间按北京时间自动更新，右上角循环展示总览 FEATURED 精选。网格按三行容量分页，列表每页 6 张（窄屏 4 张）。分类封面、介绍与搜索摘要在“分类管理”编辑；作品库支持搜索、按分类查找和每页 12 件分页。", groups: [
+    photography: { label: "摄影页", url: "../photography/index.html", hint: "摄影总览与分类页使用同一套作品。展开 Featured 可查看精选轮播与档案信息，网格按作品比例自适应排列，列表每页 6 张（窄屏 4 张）。分类封面、介绍与搜索摘要在“分类管理”编辑，作品库支持搜索、按分类查找和每页 12 件分页。", groups: [
       group("摄影总览首屏", [text("title", "总览标题", "[data-page-title]"), text("path", "总览路径文字", "[data-page-path]"), long("intro", "总览介绍", "[data-hero-description]")].map(f => ({ ...f, archiveOnly: true }))),
       archive(true, true),
       group("分类与精选区标题", [text("categoriesTitle", "分类区标题", "#categories-title"), text("featuredTitle", "精选区标题", "#featured-title"), text("galleryTitle", "图库标题", "#gallery-title")]), toolbar(false),
@@ -88,6 +88,13 @@
     } catch (_) {}
     return "";
   }
+  function contactEmail(method) {
+    for (const value of [method?.url, method?.value]) {
+      const address = String(value || "").trim().replace(/^mailto:/i, "");
+      if (address.length <= 254 && /^[a-z0-9.!#$&'+=^_~`{}|-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(address)) return address;
+    }
+    return "";
+  }
   function readField(doc, item) {
     const node = doc.querySelectorAll(item.selector)[item.index || 0];
     if (!node) return item.default;
@@ -109,7 +116,8 @@
       if (item.archiveOnly && options.collection) continue;
       if (pageName === "photography" && options.collection && ["archiveNumber","updated","location"].includes(item.key)) continue;
       if (!Object.hasOwn(values, item.key)) continue;
-      const value = String(values[item.key] ?? "");
+      const saved = String(values[item.key] ?? "");
+      const value = pageName === "home" && item.key === "scrollText" && /^scroll to explore$/i.test(saved.trim()) ? "Next print" : saved;
       document.querySelectorAll(item.selector).forEach((node, index) => {
         if (item.index !== undefined && item.index !== index) return;
         if (item.attr) {
@@ -145,9 +153,9 @@
     }
     document.querySelectorAll('[data-cms-hidden="true"]').forEach(n => { n.hidden = true; });
   }
-  window.cmsPages = { pages, get, safeUrl, readField, apply };
+  window.cmsPages = { pages, get, safeUrl, contactEmail, readField, apply };
   document.addEventListener("DOMContentLoaded", async () => {
     const page = ({home:"home",about:"about",projects:"projects",photography:"photography",contact:"contact"})[document.querySelector("main")?.id];
-    if (page) { await window.cmsStore?.ready; apply(page); }
+    if (page && (await window.cmsStore?.ready) !== false) apply(page);
   });
 })();

@@ -16,7 +16,7 @@
   }
   async function start() {
     page = pages[document.querySelector("main")?.id];
-    if (!page || window.cmsStore?.mode === "local" || (await window.cmsStore?.ready) === false) return;
+    if (!page || window.cmsStore?.isDraftPreview || window.cmsStore?.mode === "local" || (await window.cmsStore?.ready) === false) return;
     try {
       visitorId = localStorage.getItem("wong.analytics.visitor.v1");
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(visitorId || "")) {

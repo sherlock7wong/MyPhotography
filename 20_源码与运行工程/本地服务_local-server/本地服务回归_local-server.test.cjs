@@ -19,10 +19,12 @@ async function fixture(t) {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "wong-local-cms-"));
   const sourceDir = path.join(temp, "source"); const dataDir = path.join(sourceDir, ".local-db");
   await fs.mkdir(path.join(sourceDir, "Home", "assets"), {recursive:true});
+  await fs.mkdir(path.join(sourceDir, "Project"), {recursive:true});
   await fs.mkdir(path.join(sourceDir, "admin", "测试_tests"), {recursive:true});
   await fs.mkdir(path.join(sourceDir, "shared"), {recursive:true});
   const html = '<!doctype html><html><head><meta name="cms-mode" content="local"></head><body><main id="homePage">Fixture</main></body></html>';
   await fs.writeFile(path.join(sourceDir, "Home", "index.html"), html);
+  await fs.writeFile(path.join(sourceDir, "Project", "detail.html"), html);
   await fs.writeFile(path.join(sourceDir, "Home", "styles.css"), "body{}");
   await fs.writeFile(path.join(sourceDir, "admin", "index.html"), html);
   await fs.writeFile(path.join(sourceDir, "admin", "测试_tests", "private.js"), "PRIVATE_TEST_FILE");
@@ -72,6 +74,54 @@ test("contact receipt persists privately, actual image upload works and cross-si
   const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==","base64");const uploaded=await f.call("/api/admin/upload",{method:"POST",cookie,bytes:png,type:"image/png"});assert.equal(uploaded.status,201);const {url}=await uploaded.json();assert.match(url,/^\/media\/[0-9a-f-]{36}\.png$/);const media=await f.call(url);assert.equal(media.status,200);assert.equal(media.headers.get("content-type"),"image/png");assert.deepEqual(Buffer.from(await media.arrayBuffer()),png);
   assert.equal((await f.call("/api/admin/upload",{method:"POST",cookie,bytes:Buffer.from("not an image"),type:"image/png"})).status,415);assert.equal((await f.call("/api/admin/upload",{method:"POST",cookie,bytes:Buffer.from("<svg/>"),type:"image/svg+xml"})).status,415);assert.equal((await f.call("/api/admin/upload",{method:"POST",cookie,bytes:Buffer.alloc(8000001),type:"image/png"})).status,413);
   assert.equal((await f.call("/api/admin/logout",{method:"POST",cookie})).status,200);assert.equal((await f.call("/api/admin/state",{cookie})).status,401);
+});
+
+test("an acknowledged contact request stays idempotent across concurrent retry, pause and deletion", async t => {
+  const f = await fixture(t);
+  const cookie = await f.login();
+  const payload = { clientRequestId: randomUUID(), name: "Fixture", email: "fixture@example.test", message: "A message with a retry receipt." };
+  const submit = (value = payload) => f.call("/api/contact", { method:"POST", value });
+  const first = await Promise.all([submit(), submit()]);
+  assert.deepEqual(first.map(response => response.status).sort(), [200,201]);
+  const acknowledgements = await Promise.all(first.map(response => response.json()));
+  const id = acknowledgements[0].id;
+  assert.equal(acknowledgements[1].id, id);
+  assert.equal(acknowledgements.filter(result => result.duplicate).length, 1);
+  const conflict = await submit({ ...payload, message:"Another valid generated message." });
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).code, "CONTACT_REQUEST_CONFLICT");
+  const admin = await (await f.call("/api/admin/state", { cookie })).json();
+  assert.equal(admin.state.messages.filter(entry => entry.id === id).length, 1);
+  assert.equal(admin.contactReceipts, undefined);
+  admin.state.settings.integrations.contactEnabled = false;
+  const save = await f.call("/api/admin/state", { method:"PUT", cookie, value:admin });
+  assert.equal(save.status, 200);
+  assert.equal((await submit()).status, 200);
+  const paused = await submit({ ...payload, clientRequestId:randomUUID() });
+  assert.equal(paused.status, 503);
+  assert.equal((await paused.json()).code, "CONTACT_PAUSED");
+  const { version } = await save.json();
+  const remove = await f.call("/api/admin/messages/" + id, { method:"DELETE", cookie, value:{ version } });
+  assert.equal(remove.status, 200);
+  assert.equal((await submit()).status, 200);
+  assert.equal((await (await f.call("/api/admin/state", { cookie })).json()).state.messages.some(entry => entry.id === id), false);
+});
+
+test("the locally generated project canonical opens and only includes published projects", async t => {
+  const f = await fixture(t);
+  const published = await f.call("/Project/detail.html?project=shown-project&fromPage=2");
+  assert.equal(published.status, 200);
+  const canonical = /<link rel="canonical" href="([^"]+)"/.exec(await published.text())?.[1];
+  assert.ok(canonical);
+  const url = new URL(canonical);
+  assert.equal(url.pathname + url.search, "/Project/detail?project=shown-project");
+  assert.equal((await f.call(url.pathname + url.search)).status, 200);
+  for (const method of ["GET", "HEAD"]) {
+    const missing = await f.call("/Project/detail?project=draft-project", { method });
+    assert.equal(missing.status, 404);
+    assert.match(missing.headers.get("x-robots-tag"), /noindex/);
+  }
+  assert.match((await f.call("/admin/")).headers.get("x-robots-tag"), /noindex/);
 });
 
 test("corrupt saved JSON is reported and never replaced by defaults or a new save", async t => {

@@ -6,13 +6,13 @@
   <meta name="description" content="WonG 摄影网站内容管理后台" />
   <title>WonG 摄影网站管理后台</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=editor-preview-1" />
 </head>
 <body>
   <main id="loginScreen" class="login-screen" aria-labelledby="loginTitle">
     <section class="login-visual" aria-label="摄影档案">
       <div class="login-rail"><span>光影档案管理</span><strong>A01</strong><span>内容编辑</span></div>
-      <figure><img src="../AdminLogin/assets/archive-desk.png" alt="相机与摄影档案桌面" /></figure>
+      <figure><img src="../AdminLogin/assets/archive-desk.webp" alt="相机与摄影档案桌面" /></figure>
     </section>
     <section class="login-panel">
       <p class="page-path">摄影网站 / 管理后台</p>
@@ -42,19 +42,58 @@
     </aside>
     <main class="admin-main">
       <header class="topbar">
-        <div><p class="breadcrumb">网站管理 / <strong id="breadcrumbView">管理概览</strong></p><div class="title-row"><div><h1 id="viewTitle">管理概览</h1><p id="viewSubtitle"></p></div></div></div>
+        <div><p class="breadcrumb">网站管理 / <strong id="breadcrumbView">管理概览</strong></p><div class="title-row"><div><h1 id="viewTitle">管理概览</h1><details id="viewHelp" class="view-help" open><summary>本页编辑说明</summary><p id="viewSubtitle"></p></details></div></div></div>
         <div class="top-actions">
           <span id="unsavedNotice" class="unsaved-notice" hidden>本页有未保存修改</span>
-          <button class="primary-button" type="button" data-action="save-current">保存当前页</button>
+          <button class="secondary-button" type="button" data-action="save-current">保存当前页</button>
           <button class="secondary-button" type="button" data-action="reset-current">撤销本页修改</button>
           <a id="previewLink" class="secondary-button" href="../Home/index.html" target="_blank" rel="noopener">查看前台</a>
+          <div class="draft-actions" hidden>
+            <button class="secondary-button" type="button" data-action="save-draft">保存草稿</button>
+            <button class="primary-button" type="button" data-action="preview-draft">预览并发布 →</button>
+          </div>
         </div>
       </header>
       <p id="editorNotice" class="editor-notice" role="status"></p>
+      <div id="draftNotice" class="draft-notice" hidden>
+        <span role="status"></span>
+        <button type="button" class="secondary-button" data-action="restore-draft">恢复草稿</button>
+        <button type="button" class="secondary-button" data-action="download-draft">下载草稿</button>
+        <button type="button" class="text-action" data-action="discard-draft">清除草稿</button>
+      </div>
+      <section id="reauthPanel" class="editor-panel reauth-panel" aria-labelledby="reauthTitle" hidden>
+        <h2 id="reauthTitle">重新登录并保留草稿</h2>
+        <p class="panel-note">当前草稿仍在本页。登录后不会自动保存或替换内容，请核对后再保存。</p>
+        <form id="reauthForm">
+          <div class="reauth-fields">
+            <label class="field" for="reauthUsername"><span>用户名</span><input id="reauthUsername" autocomplete="username" required /></label>
+            <label class="field" for="reauthPassword"><span>密码</span><input id="reauthPassword" type="password" autocomplete="current-password" required /></label>
+          </div>
+          <p id="reauthError" class="form-error" role="alert" hidden></p>
+          <div class="reauth-actions"><button class="primary-button" type="submit">重新登录并保留草稿</button><button class="secondary-button" type="button" data-action="cancel-reauth">稍后登录</button></div>
+        </form>
+      </section>
       <section id="viewRoot" class="view-root"></section>
     </main>
   </div>
-  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+  <dialog id="draftPreview" aria-labelledby="previewTitle">
+    <div class="preview-toolbar">
+      <h2 id="previewTitle">发布前预览</h2>
+      <div class="preview-devices" role="group" aria-label="预览尺寸">
+        <button class="secondary-button" type="button" data-preview-width="1440" aria-pressed="false">电脑</button>
+        <button class="secondary-button" type="button" data-preview-width="390" aria-pressed="false">手机</button>
+      </div>
+      <button class="secondary-button" type="button" data-action="close-preview" autofocus>返回编辑</button>
+    </div>
+    <div class="preview-surface">
+      <iframe title="草稿预览" sandbox="allow-scripts allow-same-origin" referrerpolicy="same-origin"></iframe>
+    </div>
+    <div class="preview-toolbar">
+      <span id="previewSummary" role="status"></span>
+      <button class="primary-button" type="button" data-action="publish-draft" disabled>确认发布</button>
+    </div>
+  </dialog>
+  <div id="toast" class="toast" data-kind="info" hidden role="status" aria-live="polite"><button class="toast-close" type="button" data-action="dismiss-notice" aria-label="关闭提示">×</button><span id="toastMessage"></span><div id="toastActions" class="toast-actions" hidden></div></div>
   <div id="confirmModal" class="modal-backdrop" hidden>
     <section class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
       <h2 id="confirmTitle">请确认操作</h2><p id="confirmMessage"></p>
@@ -68,6 +107,6 @@
   <script src="../shared/cms-data.js" defer></script>
   <script src="../shared/home-comparison.js" defer></script>
   <script src="../shared/project-collections.js" defer></script>
-  <script src="script.js" defer></script>
+  <script src="script.js?v=editor-preview-1" defer></script>
 </body>
 </html>

@@ -15,7 +15,6 @@
     <meta property="og:image" content="../Image/contact.png" />
     <title>WonG - Contact</title>
     <link rel="icon" href="data:," />
-    <link rel="preload" as="image" href="../Project/assets/project-city-rhythm.png" />
     <script src="../shared/motion-preferences.js"></script>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="../shared/effects.css" />
@@ -52,6 +51,10 @@
                 For photography projects, visual collaborations, licensing, or archive inquiries,
                 send a message and I will reply after reviewing the details.
               </p>
+              <nav class="contact-shortcuts" aria-label="Contact options">
+                <a class="outline-button" href="#name" data-message-shortcut>Send a message</a>
+                <a class="outline-button" data-email-shortcut hidden>Send email</a>
+              </nav>
             </div>
 
             <dl class="contact-facts reveal-item" aria-label="Contact archive facts">
@@ -136,7 +139,7 @@
           </div>
 
           <section class="message-panel reveal-item" aria-labelledby="message-title">
-            <form class="message-form" novalidate data-contact-form>
+            <form id="message-form" class="message-form" novalidate data-contact-form>
               <div class="form-heading">
                 <div>
                   <h2 id="message-title">Send a Message</h2>
@@ -145,6 +148,10 @@
                 <p class="form-note">* Current submissions are saved locally until a real backend is connected.</p>
               </div>
 
+              <section class="enquiry-selection" aria-labelledby="enquiry-selection-title" hidden>
+                <h3 id="enquiry-selection-title">Selected works</h3>
+                <ul data-enquiry-works></ul>
+              </section>
               <div class="field-row">
                 <div class="field-group">
                   <label for="name">Name *</label>
@@ -178,6 +185,7 @@
               <button class="submit-button" type="submit">
                 Send Message <span aria-hidden="true">&rarr;</span>
               </button>
+              <p class="form-result" role="status" aria-live="polite" data-form-result></p>
             </form>
           </section>
         </section>
@@ -239,6 +247,7 @@
     <script src="../shared/seo-meta.js" defer></script>
   <script src="../shared/image-protection.js" defer></script>
   <script src="../shared/cms-data.js" defer></script>
+    <script src="../shared/project-collections.js" defer></script>
   <script src="../shared/site-analytics.js" defer></script>
     <script src="script.js" defer></script>
     <script src="../shared/effects.js" defer></script>

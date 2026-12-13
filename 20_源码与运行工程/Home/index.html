@@ -21,7 +21,7 @@
       }
     </script>
     <script src="../shared/motion-preferences.js"></script>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=home-folio-4" />
     <link rel="stylesheet" href="../shared/effects.css" />
   <link rel="stylesheet" href="../shared/image-protection.css" />
   </head>
@@ -72,11 +72,12 @@
               <span class="selection-count" data-selection-count></span>
               <span class="selection-title" data-selection-title></span>
             </div>
-            <div class="index-row" data-photo-index aria-label="Focus a selected photograph"></div>
+            <div class="index-row" data-photo-index role="group" aria-label="Focus a selected photograph"></div>
           </div>
 
+          <button class="open-edit reveal-item" type="button" data-open-edit aria-controls="collections" hidden>View print <span aria-hidden="true">↓</span></button>
           <button class="scroll-callout reveal-item" type="button" data-next-frame aria-label="翻阅下一张精选照片" disabled>
-            <span>Scroll to explore</span>
+            <span>Next print</span>
             <svg viewBox="0 0 42 18" aria-hidden="true">
               <path d="M1 9h38M32 3l8 6-8 6" />
             </svg>
@@ -102,7 +103,8 @@
             <figure class="comparison-figure">
               <div class="comparison-mat">
                 <div class="comparison-frame-label"><span data-comparison-work>Image study</span><span data-comparison-badge>交互示例 / DEMO</span></div>
-                <div class="comparison-stage is-demo" data-comparison-stage style="--comparison-position: 50%" aria-busy="true">
+                <div class="comparison-image-well">
+                  <div class="comparison-stage is-demo" data-comparison-stage tabindex="-1" role="group" aria-labelledby="comparison-title" style="--comparison-position: 50%" aria-busy="true">
                   <img class="comparison-photo comparison-after" data-comparison-after alt="" width="1200" height="800" decoding="async" />
                   <img class="comparison-photo comparison-before" data-comparison-before alt="" width="1200" height="800" decoding="async" />
                   <span class="comparison-label comparison-label-before" data-label-before>原片 <span>Before</span></span>
@@ -112,6 +114,7 @@
                   </span>
                   <input class="comparison-range" data-comparison-range type="range" min="0" max="100" step="1" value="50" aria-label="拖动对比原片与成片" aria-describedby="comparison-instructions comparison-disclosure" disabled />
                   <p class="comparison-status" data-comparison-status role="status">正在载入影像…</p>
+                  </div>
                 </div>
                 <div class="comparison-frame-foot"><span>Before / After</span><span aria-hidden="true">← A different point of view →</span></div>
               </div>
@@ -129,11 +132,14 @@
             <aside class="comparison-notes" aria-labelledby="comparison-notes-title">
               <p class="comparison-notes-kicker">Looking closer</p>
               <h3 id="comparison-notes-title">看见变化，也看见取舍。</h3>
+              <details class="comparison-note-details" open>
+              <summary>对比说明 / Editing notes</summary>
               <ol class="comparison-note-list">
                 <li><span class="comparison-note-index" aria-hidden="true">01</span><div><h4>光线 <span>Light</span></h4><p data-comparison-light>观察高光与阴影之间，层次如何被保留。</p></div></li>
                 <li><span class="comparison-note-index" aria-hidden="true">02</span><div><h4>色调 <span>Tone</span></h4><p data-comparison-tone>比较冷暖与饱和度，感受画面的情绪变化。</p></div></li>
                 <li><span class="comparison-note-index" aria-hidden="true">03</span><div><h4>细节 <span>Detail</span></h4><p data-comparison-detail>留意局部细节，也让目光回到整体氛围。</p></div></li>
               </ol>
+              </details>
             </aside>
           </div>
         </section>
@@ -171,7 +177,7 @@
   <script src="../shared/cms-data.js" defer></script>
   <script src="../shared/site-analytics.js" defer></script>
     <script src="../shared/home-comparison.js" defer></script>
-  <script src="script.js" defer></script>
+    <script src="script.js?v=home-folio-4" defer></script>
     <script src="../shared/effects.js" defer></script>
   </body>
 </html>

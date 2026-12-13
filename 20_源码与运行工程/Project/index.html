@@ -15,7 +15,6 @@
     <meta property="og:image" content="assets/project-edges-light.png" />
     <title>WonG - Projects</title>
     <link rel="icon" href="data:," />
-    <link rel="preload" as="image" href="assets/project-edges-light.png" />
     <script src="../shared/motion-preferences.js"></script>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="../shared/effects.css" />
@@ -40,10 +39,12 @@
           <div class="hero-copy reveal-item">
             <h1 id="projects-title">Projects</h1>
             <p class="page-path">/projects</p>
-            <p class="hero-description">
+            <p class="hero-description" id="project-intro">
               A selection of independent photography projects.<br />
               Each project is a personal exploration of place, life, and light.
             </p>
+            <button class="project-intro-toggle" type="button" aria-controls="project-intro" aria-expanded="false" hidden>Read more</button>
+            <a class="project-browse-link" href="#exhibition-title">Browse projects <span aria-hidden="true">↓</span></a>
           </div>
 
           <aside class="archive-meta reveal-item" aria-label="Archive metadata">
@@ -61,10 +62,10 @@
             <span class="corner corner-bottom-left" aria-hidden="true"></span>
             <span class="corner corner-bottom-right" aria-hidden="true"></span>
             <button class="cover-showcase" type="button" data-cover-showcase aria-label="Show next project cover">
-              <span class="showcase-piece" aria-hidden="true"><img src="assets/project-edges-light.png" alt="" decoding="async" /></span>
-              <span class="showcase-piece" aria-hidden="true"><img src="assets/project-edges-light.png" alt="" decoding="async" /></span>
-              <span class="showcase-piece" aria-hidden="true"><img src="assets/project-edges-light.png" alt="" decoding="async" /></span>
-              <span class="showcase-piece" aria-hidden="true"><img src="assets/project-edges-light.png" alt="" decoding="async" /></span>
+              <span class="showcase-piece" aria-hidden="true"><img alt="" decoding="async" /></span>
+              <span class="showcase-piece" aria-hidden="true"><img alt="" decoding="async" /></span>
+              <span class="showcase-piece" aria-hidden="true"><img alt="" decoding="async" /></span>
+              <span class="showcase-piece" aria-hidden="true"><img alt="" decoding="async" /></span>
               <span class="showcase-empty" data-showcase-empty hidden>No project covers to display.</span>
             </button>
             <div class="showcase-caption">
@@ -107,7 +108,7 @@
           <div id="project-results" class="project-grid" data-project-list tabindex="-1">
             <article class="project-card" id="project-city-rhythm" data-project-card data-index="0" tabindex="0">
               <img
-                src="assets/project-city-rhythm.png"
+                data-preview-src="assets/project-city-rhythm.png"
                 alt="A person crossing a street in a quiet city neighborhood"
                 width="292"
                 height="213"
@@ -143,7 +144,7 @@
               aria-current="true"
             >
               <img
-                src="assets/project-edges-light.png"
+                data-preview-src="assets/project-edges-light.png"
                 alt="A misty coastline with waves and cliffs"
                 width="386"
                 height="242"
@@ -171,7 +172,7 @@
 
             <article class="project-card" id="project-seen-silence" data-project-card data-index="2" tabindex="0">
               <img
-                src="assets/project-seen-silence.png"
+                data-preview-src="assets/project-seen-silence.png"
                 alt="A quiet portrait of a woman sitting beside a window"
                 width="287"
                 height="218"
@@ -200,7 +201,7 @@
 
             <article class="project-card" id="project-highlands" data-project-card data-index="3" tabindex="0">
               <img
-                src="assets/project-highlands.png"
+                data-preview-src="assets/project-highlands.png"
                 alt="A mountain ridge in warm light with distant peaks"
                 width="281"
                 height="216"

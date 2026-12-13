@@ -44,8 +44,7 @@
     const fallbackImage = profile.avatar || (window.cmsStore?.mode === "cloud" ? "" : "Image/about-portrait-crop.png");
     const photo = document.querySelector(".archive-photo img");
     if (photo) {
-      if (fallbackImage) photo.src = fallbackImage;
-      else photo.removeAttribute("src");
+      window.cmsStore.loadPhoto(photo, fallbackImage, { priority: "high" });
       photo.hidden = !fallbackImage;
       photo.alt = `${profile.displayName || "WonG"} portrait`;
     }
@@ -158,27 +157,6 @@
   const nodes = Array.from(document.querySelectorAll(".timeline-node"));
   const prevButton = document.querySelector("[data-timeline-prev]");
   const nextButton = document.querySelector("[data-timeline-next]");
-  const revealSections = Array.from(document.querySelectorAll(".reveal-section"));
-
-  if (revealSections.length && "IntersectionObserver" in window) {
-    const revealObserver = new IntersectionObserver(
-      (entries, observer) => {
-        entries.forEach((entry) => {
-          if (!entry.isIntersecting) {
-            return;
-          }
-
-          entry.target.classList.add("is-visible");
-          observer.unobserve(entry.target);
-        });
-      },
-      { threshold: 0.16 }
-    );
-
-    revealSections.forEach((section) => revealObserver.observe(section));
-  } else {
-    revealSections.forEach((section) => section.classList.add("is-visible"));
-  }
 
   if (!list || !cards.length) {
     if (track) track.hidden = true;

@@ -34,6 +34,13 @@
   const photoIndex = document.querySelector("[data-photo-index]");
   const heroControl = document.querySelector(".hero-control");
   const nextFrame = document.querySelector("[data-next-frame]");
+  const openEdit = document.querySelector("[data-open-edit]");
+  const comparison = document.querySelector(".comparison-section");
+  const editingNotes = document.querySelector(".comparison-note-details");
+  const compactNotes = matchMedia("(max-width: 640px)");
+  const setEditingNotesLayout = () => { if (editingNotes) editingNotes.open = !compactNotes.matches; };
+  setEditingNotesLayout();
+  compactNotes.addEventListener("change", setEditingNotesLayout);
   let featured = [];
   let comparisonConfig = {};
   let resetComparison = () => {};
@@ -63,17 +70,19 @@
       .filter(photo => photo.featured === true)
       .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
     if (photoStrip) {
-      photoStrip.classList.toggle("is-scrollable", featured.length > 5);
+      photoStrip.classList.add("is-print-stack");
       photoStrip.innerHTML = featured.map((photo, index) => {
         const number = String(index + 1).padStart(2, "0");
-        const image = window.cmsPages.safeUrl(photo.image || cmsRender.defaultImage, true) || cmsRender.defaultImage;
-        const meta = [photo.year, photo.categoryLabel || photo.category, photo.film].filter(Boolean).join("  /  ");
+        const display = window.cmsPages.safeUrl(photo.image || cmsRender.defaultImage, true) || cmsRender.defaultImage;
+        const image = window.cmsStore.thumbnailFor(photo) || display;
+        const meta = [photo.year, photo.categoryLabel || photo.category, photo.film]
+          .filter(value => value && !/^(?:null|undefined)$/i.test(String(value).trim())).join("  /  ");
         return '<button class="film-card" type="button" data-photo-card data-index="' + (index + 1)
           + '" data-photo-id="' + cmsRender.escapeAttr(photo.id) + '" aria-pressed="false" aria-label="Focus frame '
           + number + ': ' + cmsRender.escapeAttr(photo.title || "Untitled") + '">'
           + '<span class="film-meta">' + cmsRender.escapeHtml(meta || "Selected frame") + '</span>'
-          + '<img src="' + cmsRender.escapeAttr(image) + '" alt="' + cmsRender.escapeAttr(photo.altText || photo.title || "Selected photograph")
-          + '" width="320" height="400" decoding="async"' + (index < 5 ? ' fetchpriority="high"' : ' loading="lazy"') + ' />'
+          + '<img data-cms-lazy-src="' + cmsRender.escapeAttr(image) + '" data-cms-fallback="' + cmsRender.escapeAttr(display) + '" alt="' + cmsRender.escapeAttr(photo.altText || photo.title || "Selected photograph")
+          + '" width="320" height="400" decoding="async" loading="lazy" fetchpriority="low" />'
           + '<span class="film-foot" aria-hidden="true">' + number + ' / SELECTED</span></button>';
       }).join("");
     }
@@ -116,8 +125,8 @@
     section.dataset.comparisonPhotoId = photo?.id || "";
     stage.classList.remove("is-demo");
     stage.classList.toggle("is-single", mode === "single");
-    if (photo) afterImage.src = photoImage; else afterImage.removeAttribute("src");
-    if (hasPair) beforeImage.src = before; else beforeImage.removeAttribute("src");
+    window.cmsStore.loadPhoto(afterImage, photo ? photoImage : "", { lazy: true, priority: "low" });
+    window.cmsStore.loadPhoto(beforeImage, hasPair ? before : "", { lazy: true, priority: "low" });
     const photoAlt = photo?.altText || photo?.title || "所选照片";
     beforeImage.alt = hasPair ? config.beforeAlt || photoAlt + "的原片画面" : "";
     afterImage.alt = photo ? photoAlt + "的成片画面" : "";
@@ -142,6 +151,7 @@
     const images = [...stage.querySelectorAll("img")];
     const buttons = [...document.querySelectorAll("[data-comparison-view]")];
     const status = stage.querySelector("[data-comparison-status]");
+    const finishedImage = stage.querySelector("[data-comparison-after]");
     const beforeLabel = stage.querySelector("[data-label-before]");
     const afterLabel = stage.querySelector("[data-label-after]");
     const setPosition = value => {
@@ -159,8 +169,13 @@
       const empty = stage.closest(".comparison-section").dataset.comparisonMode === "empty";
       const pair = stage.closest(".comparison-section").dataset.comparisonMode === "pair";
       const visibleImages = pair ? images : images.filter(image => image.matches("[data-comparison-after]"));
-      const error = !empty && visibleImages.some(image => image.complete && image.naturalWidth === 0);
+      const error = !empty && visibleImages.some(image => image.dataset.cmsPhotoError === "true" || (image.hasAttribute("src") && image.complete && image.naturalWidth === 0 && !image.dataset.cmsPhotoPending));
       const ready = !empty && visibleImages.every(image => image.complete && image.naturalWidth > 0);
+      if (ready && finishedImage.naturalHeight) {
+        stage.style.setProperty("--comparison-image-ratio", finishedImage.naturalWidth / finishedImage.naturalHeight);
+      } else if (empty) {
+        stage.style.removeProperty("--comparison-image-ratio");
+      }
       stage.classList.toggle("has-load-error", error);
       stage.setAttribute("aria-busy", String(!empty && !ready && !error));
       range.disabled = !ready || !pair;
@@ -172,6 +187,9 @@
     images.forEach(image => {
       image.addEventListener("load", updateLoadState);
       image.addEventListener("error", updateLoadState);
+      new MutationObserver(updateLoadState).observe(image, {
+        attributes: true, attributeFilter: ["data-cms-photo-error", "data-cms-photo-pending"]
+      });
     });
     range.addEventListener("input", () => setPosition(range.value));
     let pointerId = null;
@@ -210,6 +228,10 @@
   }
   renderCmsHome(cmsData);
   window.cmsPages?.apply("home");
+  const useFeaturedFolio = featured.length > 0 && Boolean(photoStrip && photoStage && !photoStage.hidden);
+  hero?.classList.toggle("is-featured-folio", useFeaturedFolio);
+  const canOpenEdit = useFeaturedFolio && comparison && !comparison.hidden;
+  if (openEdit) openEdit.hidden = !canOpenEdit;
   resetComparison = setupComparison() || resetComparison;
 
   const photoCards = Array.from(document.querySelectorAll("[data-photo-card]"));
@@ -218,23 +240,37 @@
   const titleLabel = document.querySelector("[data-selection-title]");
   let selectedIndex = Math.max(1, Math.min(featured.length, Math.trunc(Number(cmsData?.settings?.homeDefaultIndex) || 1)));
   let activeIndex = selectedIndex;
-  let scrollTargetIndex = 0;
-  function scrollFrameIntoView(index) {
-    const card = photoCards[index - 1];
-    if (!photoStrip || !card) return;
-    photoStrip.scrollTo({
-      left: card.offsetLeft - (photoStrip.clientWidth - card.offsetWidth) / 2,
-      behavior: window.wongMotion?.motionAllowed === false ? "auto" : "smooth"
-    });
-  }
 
-  function setActiveArchive(index, shouldScroll = false) {
+  function sizeFeaturedPaper(image) {
+    if (!useFeaturedFolio) return;
+    const ratio = image.naturalHeight ? image.naturalWidth / image.naturalHeight : 0;
+    if (ratio > 0) photoStrip.style.setProperty("--folio-native", String(ratio));
+    // Fit the white mount to the print without moving the controls.
+    if (ratio > 0) photoStrip.style.setProperty("--folio-print-aspect", String(ratio));
+    else photoStrip.style.removeProperty("--folio-print-aspect");
+  }
+  photoStrip?.addEventListener("load", event => {
+    if (event.target.matches(".film-card.is-active img")) sizeFeaturedPaper(event.target);
+  }, true);
+
+  function setActiveArchive(index) {
     if (!featured[index - 1]) return;
     activeIndex = index;
     photoCards.forEach(card => {
       const active = Number(card.dataset.index) === index;
+      const depth = (Number(card.dataset.index) - index + featured.length) % featured.length;
       card.classList.toggle("is-active", active);
+      card.dataset.depth = String(depth);
+      card.hidden = depth > 2;
+      card.tabIndex = active ? 0 : -1;
+      card.inert = !active;
       card.setAttribute("aria-pressed", String(active));
+      const image = card.querySelector("img");
+      if (image) image.fetchPriority = active ? "high" : "low";
+      if (active && image) {
+        sizeFeaturedPaper(image);
+        window.cmsStore.loadPhoto(image, featured[index - 1].image, { priority: "high" });
+      }
     });
     photoNodes.forEach(node => {
       const active = Number(node.dataset.photoNode) === index;
@@ -252,48 +288,19 @@
     }
     if (countLabel) countLabel.textContent = String(index).padStart(2, "0") + " / " + String(featured.length).padStart(2, "0");
     if (titleLabel) titleLabel.textContent = featured[index - 1].title || "Untitled";
-    if (shouldScroll && photoStrip && (featured.length > 5 || matchMedia("(max-width: 900px)").matches)) {
-      scrollTargetIndex = index;
-      requestAnimationFrame(() => scrollFrameIntoView(index));
-    }
   }
   function selectArchive(index) {
     if (!featured[index - 1]) return;
     selectedIndex = index;
-    setActiveArchive(index, true);
-    renderComparison(comparisonConfig, featured[index - 1]);
-  }
-  photoStrip?.addEventListener("transitionend", event => {
-    if (event.propertyName === "flex-basis" && event.target.matches(".film-card.is-active")
-      && scrollTargetIndex === activeIndex) {
-      scrollTargetIndex = 0;
-      scrollFrameIntoView(activeIndex);
-    }
-  });
-  const engage = index => {
-    photoStrip?.classList.add("is-engaged");
     setActiveArchive(index);
-  };
-  const restoreSelection = () => {
-    photoStrip?.classList.remove("is-engaged");
-    setActiveArchive(selectedIndex);
-  };
-  photoCards.forEach(card => {
-    const index = Number(card.dataset.index);
-    card.addEventListener("pointerenter", event => {
-      if (event.pointerType === "mouse" && matchMedia("(hover: hover) and (pointer: fine)").matches) engage(index);
-    });
-    card.addEventListener("focus", () => engage(index));
-    card.addEventListener("click", () => selectArchive(index));
-  });
-  photoStage?.addEventListener("pointerleave", () => {
-    if (!photoStage.contains(document.activeElement)) restoreSelection();
-  });
-  photoStage?.addEventListener("focusout", event => {
-    if (!photoStage.contains(event.relatedTarget)) restoreSelection();
-  });
+    renderComparison(comparisonConfig, featured[index - 1]);
+    if (canOpenEdit) {
+      const paired = comparison.dataset.comparisonMode === "pair";
+      openEdit.firstChild.textContent = paired ? "Compare " : "View print ";
+      photoCards[index - 1].setAttribute("aria-label", (paired ? "Compare edits for " : "View print of ") + (featured[index - 1].title || "selected photograph"));
+    }
+  }
   photoNodes.forEach(node => node.addEventListener("click", () => {
-    photoStrip?.classList.remove("is-engaged");
     selectArchive(Number(node.dataset.photoNode));
   }));
 
@@ -308,25 +315,79 @@
   }
   photoStage?.addEventListener("keydown", handleArchiveKeys);
   photoIndex?.addEventListener("keydown", handleArchiveKeys);
-  // On touch screens, the index follows the photograph nearest the strip centre.
-  let scrollTimer;
-  photoStrip?.addEventListener("scroll", () => {
-    if (!matchMedia("(max-width: 900px)").matches || !photoCards.length) return;
-    clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => {
-      const centre = photoStrip.scrollLeft + photoStrip.clientWidth / 2;
-      const nearest = photoCards.reduce((best, card) =>
-        Math.abs(card.offsetLeft + card.offsetWidth / 2 - centre) < Math.abs(best.offsetLeft + best.offsetWidth / 2 - centre) ? card : best);
-      selectedIndex = Number(nearest.dataset.index);
-      setActiveArchive(selectedIndex);
-      renderComparison(comparisonConfig, featured[selectedIndex - 1]);
-    }, 140);
-  }, { passive: true });
+  let drag, dragged = false, opening = false;
+  function enterEditingRoom() {
+    if (!canOpenEdit || opening) return;
+    const stage = comparison.querySelector("[data-comparison-stage]");
+    const from = photoCards[selectedIndex - 1]?.querySelector("img");
+    if (!stage || !from) return;
+    const move = () => {
+      comparison.classList.add("is-visible");
+      stage.scrollIntoView({ block: "center", behavior: "instant" });
+      const range = stage.querySelector("[data-comparison-range]");
+      (range.disabled ? stage : range).focus({ preventScroll: true });
+    };
+    const motion = window.wongMotion;
+    if (!motion?.enabled("pageTransition") || !document.startViewTransition || !from.naturalWidth) {
+      move();
+      return;
+    }
+    opening = true;
+    from.style.viewTransitionName = "selected-print";
+    const transition = motion.transition(() => {
+      from.style.removeProperty("view-transition-name");
+      stage.style.viewTransitionName = "selected-print";
+      move();
+    });
+    const tidy = () => {
+      from.style.removeProperty("view-transition-name");
+      stage.style.removeProperty("view-transition-name");
+      opening = false;
+    };
+    if (transition) transition.finished.then(tidy, tidy);
+    else tidy();
+  }
+  openEdit?.addEventListener("click", enterEditingRoom);
+  photoStrip?.addEventListener("click", event => {
+    if (event.detail && dragged) return;
+    if (event.target.closest(".film-card.is-active")) enterEditingRoom();
+  });
+  photoStrip?.addEventListener("pointerdown", event => {
+    if (event.isPrimary) dragged = false;
+    if (featured.length < 2 || !event.isPrimary || event.button !== 0 || !event.target.closest(".film-card.is-active")) return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, card: event.target.closest(".film-card") };
+    drag.card.setPointerCapture(event.pointerId);
+  });
+  photoStrip?.addEventListener("pointermove", event => {
+    if (event.pointerId !== drag?.id) return;
+    const dx = event.clientX - drag.x;
+    if (Math.hypot(dx, event.clientY - drag.y) > 7) dragged = true;
+    if (Math.abs(dx) < 5 || Math.abs(dx) < Math.abs(event.clientY - drag.y)) return;
+    if (window.wongMotion?.motionAllowed === false) return;
+    drag.card.style.setProperty("--drag-x", dx + "px");
+    drag.card.style.setProperty("--drag-turn", Math.max(-20, Math.min(20, dx / 11)) + "deg");
+  });
+  function finishDrag(event) {
+    if (event.pointerId !== drag?.id) return;
+    const { x, y, card } = drag;
+    drag = null;
+    card.style.removeProperty("--drag-x");
+    card.style.removeProperty("--drag-turn");
+    const dx = event.clientX - x;
+    if (event.type !== "pointerup" || Math.hypot(dx, event.clientY - y) > 7) dragged = true;
+    if (event.type !== "pointerup" || Math.abs(dx) < 42 || Math.abs(dx) <= Math.abs(event.clientY - y)) return;
+    const focused = photoStrip.contains(document.activeElement);
+    selectArchive((selectedIndex - 1 + (dx < 0 ? 1 : -1) + featured.length) % featured.length + 1);
+    if (focused) photoCards[selectedIndex - 1]?.focus({ preventScroll: true });
+  }
+  photoStrip?.addEventListener("pointerup", finishDrag);
+  photoStrip?.addEventListener("pointercancel", finishDrag);
+  photoStrip?.addEventListener("lostpointercapture", finishDrag);
+  photoStrip?.addEventListener("dragstart", event => event.preventDefault());
   selectArchive(selectedIndex);
 
   nextFrame?.addEventListener("click", () => {
     if (featured.length < 2) return;
-    photoStrip?.classList.remove("is-engaged");
     selectArchive(selectedIndex % featured.length + 1);
   });
   const revealSections = document.querySelectorAll(".reveal-section");

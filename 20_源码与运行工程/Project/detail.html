@@ -54,7 +54,7 @@
                 <nav data-project-photo-groups aria-label="Project photograph page index"></nav>
               </div>
             </div>
-            <figure class="project-detail-cover"><img data-project-detail-cover src="assets/project-edges-light.png" alt="" width="800" height="600" decoding="async" /></figure>
+            <figure class="project-detail-cover"><img data-project-detail-cover alt="" width="800" height="600" decoding="async" /></figure>
           </section>
           <details class="project-notes" data-project-notes>
             <summary data-project-notes-label>Project notes</summary>
@@ -71,7 +71,38 @@
               <h2 id="project-collection-title" data-project-collection-title>Project photographs</h2>
               <p><span data-project-photo-count>0</span> <span data-project-photo-unit>images</span></p>
             </div>
-            <div id="project-photo-results" class="project-photo-grid" data-project-photo-grid></div>
+            <div class="project-proof-tools" data-proof-tools hidden>
+              <button type="button" data-proof-toggle aria-controls="project-proof-desk" aria-pressed="false">Contact sheet</button>
+              <button type="button" data-proof-series>Play series</button>
+              <button type="button" data-project-book-toggle aria-controls="project-photobook" aria-expanded="false" hidden>Photobook</button>
+              <a class="project-tray-jump" href="#project-selection" data-proof-jump hidden></a>
+            </div>
+            <section id="project-photobook" class="project-book" aria-label="Photobook" hidden>
+              <div class="project-book-heading">
+                <p data-project-book-title></p>
+                <button type="button" data-project-book-close>Back to gallery</button>
+              </div>
+              <div class="project-book-spread" data-project-book-spread tabindex="0" role="group" aria-label="Swipe or use the arrow keys to turn pages"></div>
+              <div class="project-book-controls">
+                <button type="button" data-project-book-prev aria-label="Previous page">←</button>
+                <div>
+                  <span data-project-book-status aria-live="polite" aria-atomic="true"></span>
+                  <span class="project-book-progress" aria-hidden="true"></span>
+                </div>
+                <button type="button" data-project-book-next aria-label="Next page">→</button>
+              </div>
+            </section>
+            <div id="project-proof-desk">
+              <div id="project-photo-results" class="project-photo-grid" data-project-photo-grid></div>
+              <aside id="project-selection" class="project-selection" data-proof-tray aria-labelledby="project-selection-title" hidden>
+                <h3 id="project-selection-title">Your selection</h3>
+                <p data-proof-count role="status"></p>
+                <ul data-proof-list></ul>
+                <button type="button" data-proof-play>Play selection</button>
+                <a data-proof-enquire hidden>Enquire about selection</a>
+                <p data-proof-limit hidden>Choose up to five works for one enquiry.</p>
+              </aside>
+            </div>
             <p class="project-photos-empty" data-project-photos-empty hidden>No photographs have been added to this project yet.</p>
             <nav class="gallery-pagination" data-project-photo-pagination aria-label="Project photograph pages"></nav>
           </section>
@@ -102,7 +133,7 @@
     </div>
     <dialog class="project-lightbox" data-project-lightbox data-project-photo-frame="film" aria-labelledby="project-lightbox-title">
       <div class="project-lightbox-shell">
-        <button class="project-lightbox-close" type="button" data-project-lightbox-close>Close</button>
+        <div class="project-lightbox-heading"><span data-proof-scope></span><button type="button" class="project-lightbox-close" data-proof-flip aria-pressed="false">See back</button><button class="project-lightbox-close" type="button" data-project-lightbox-close>Close</button></div>
         <figure class="project-lightbox-figure">
           <div class="project-film-stage" data-project-film-stage>
             <div class="project-film-frame" data-project-film-frame aria-busy="false">
@@ -112,6 +143,7 @@
               <span class="project-image-status" data-project-image-loading hidden role="status">Loading photograph…</span>
               <span class="project-image-status" data-project-image-error hidden role="status">This photograph could not be loaded.</span>
             </div>
+            <article class="project-print-back" data-proof-back hidden></article>
           </div>
           <figcaption>
             <div><h2 id="project-lightbox-title" data-project-lightbox-title></h2><p data-project-lightbox-meta></p><p data-project-lightbox-description></p></div>
@@ -120,6 +152,7 @@
         </figure>
         <nav class="project-lightbox-controls" aria-label="Photo controls">
           <button type="button" data-project-lightbox-prev>← Prev</button>
+          <button type="button" data-proof-pause hidden>Pause</button>
           <button type="button" data-project-lightbox-next>Next →</button>
         </nav>
       </div>

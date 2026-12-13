@@ -182,7 +182,7 @@ main {
   grid-template-columns: minmax(0, 1fr) 170px 300px;
   gap: clamp(1.5rem, 3vw, 3rem);
   align-items: start;
-  padding: clamp(3rem, 5.2vw, 5rem) 0 clamp(2.7rem, 4.6vw, 4.2rem);
+  padding: clamp(2rem, 3vw, 3.25rem) 0;
 }
 
 body.effects-image-hover .project-page-shell .projects-hero::after {
@@ -200,7 +200,7 @@ body.effects-image-hover .project-page-shell .projects-hero::after {
 }
 
 .page-path {
-  margin: 1.35rem 0 1.65rem;
+  margin: 1rem 0;
   color: var(--olive-dark);
   font-family: var(--mono);
   font-size: clamp(1rem, 1.3vw, 1.18rem);
@@ -210,6 +210,7 @@ body.effects-image-hover .project-page-shell .projects-hero::after {
 .hero-description {
   max-width: 34rem;
   margin: 0;
+  overflow-wrap: anywhere;
   font-size: clamp(0.96rem, 1.1vw, 1.05rem);
   line-height: 1.65;
 }
@@ -230,6 +231,7 @@ body.effects-image-hover .project-page-shell .projects-hero::after {
 }
 
 .archive-meta b {
+  overflow-wrap: anywhere;
   margin: 0 0 1rem;
   font-family: var(--mono);
   font-size: 0.9rem;
@@ -301,6 +303,10 @@ body.effects-image-hover .project-page-shell .projects-hero::after {
 }
 
 .showcase-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   min-width: 0;
   color: var(--olive-dark);
   font-family: var(--display);
@@ -460,7 +466,7 @@ html[data-wong-motion="reduced"] .showcase-piece {
 .project-rail {
   display: flex;
   gap: clamp(1rem, 2vw, 1.8rem);
-  margin: 1.25rem 0 2rem;
+  margin: .8rem 0 1.3rem;
   padding: 0 0 0.3rem;
   overflow-x: auto;
   border-top: 1px solid var(--line-strong);
@@ -476,8 +482,8 @@ html[data-wong-motion="reduced"] .showcase-piece {
   gap: 0.3rem 0.8rem;
   align-content: start;
   min-width: 0;
-  min-height: 5.35rem;
-  padding: 1.1rem 0 0.9rem;
+  min-height: 4rem;
+  padding: .8rem 0;
   color: var(--text);
   background: transparent;
   border: 0;
@@ -503,6 +509,10 @@ html[data-wong-motion="reduced"] .showcase-piece {
 }
 
 .rail-node-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-family: var(--display);
   font-size: 1.12rem;
   line-height: 1.2;
@@ -640,6 +650,7 @@ body.effects-image-hover .project-page-shell .project-card.is-active {
 
 
 .project-card-body {
+  overflow-wrap: anywhere;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -698,13 +709,34 @@ body.effects-image-hover .project-page-shell .project-card.is-active {
   line-height: 1.5;
 }
 
+.project-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+  margin-top: auto;
+}
+
+.book-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: .5rem;
+  color: var(--olive-dark);
+  font: .75rem var(--mono);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.book-link:hover, .book-link:focus-visible { border-color: currentColor; }
+
 .view-link {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   align-self: flex-start;
   min-width: 11.35rem;
-  margin-top: auto;
+  min-height: 44px;
+  gap: .6rem;
   padding: 0.62rem 1rem;
   border: 1px solid var(--line-strong);
   font-family: var(--mono);
@@ -864,24 +896,8 @@ body.effects-image-hover .project-page-shell .project-card.is-active {
 
 @media (min-width: 821px) and (max-width: 1000px) {
   .projects-hero {
-    grid-template-columns: minmax(0, 1fr) 230px;
-    gap: 1.5rem 2rem;
-  }
-
-  .hero-copy {
-    grid-column: 1;
-    grid-row: 1 / span 2;
-  }
-
-  .archive-meta {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .archive-stamp {
-    grid-column: 2;
-    grid-row: 2;
-    margin-top: 0;
+    grid-template-columns: minmax(0, 1fr) 140px 210px;
+    gap: 1.4rem;
   }
 }
 
@@ -923,18 +939,21 @@ body.effects-image-hover .project-page-shell .project-card.is-active {
   }
 
   .projects-hero {
-    grid-template-columns: 1fr;
-    gap: 2rem;
-    padding: 3.2rem 0 3rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+    gap: 1rem clamp(.7rem, 3vw, 1.5rem);
+    align-items: center;
+    padding: 1.5rem 0 1rem;
   }
 
   .hero-copy h1 {
     max-width: 100%;
     overflow-wrap: anywhere;
-    font-size: clamp(3.35rem, 16vw, 5.2rem);
-    letter-spacing: 0.02em;
+    font-size: min(9vw, 4.6rem);
+    letter-spacing: .01em;
   }
 
+  .page-path { margin: .7rem 0; font-size: .77rem; }
+  .hero-description { font-size: clamp(.85rem, 2.6vw, .96rem); line-height: 1.5; }
   .hero-copy,
   .archive-meta {
     min-width: 0;
@@ -942,25 +961,39 @@ body.effects-image-hover .project-page-shell .project-card.is-active {
   }
 
   .archive-stamp {
-    width: min(100%, 420px);
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
     margin-top: 0;
-    justify-self: center;
+    padding: .35rem;
   }
 
+  .showcase-caption { gap: .3rem; padding: .25rem 0 0; }
+  .showcase-title { font-size: .85rem; }
+  .showcase-empty { padding: .25rem; font-size: .65rem; }
   .showcase-toggle {
     width: 2.75rem;
     height: 2.75rem;
   }
 
   .archive-meta {
+    grid-column: 1 / -1;
     max-width: none;
-    grid-template-columns: auto 1fr;
-    gap: 0.4rem 1rem;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-auto-flow: column;
+    gap: .25rem 5vw;
+    padding: .75rem 0;
+    border-block: 1px solid var(--line);
   }
 
+  .archive-meta span { font-size: .62rem; letter-spacing: .06em; }
   .archive-meta strong,
   .archive-meta b {
     margin: 0;
+    font-size: clamp(.67rem, 2.4vw, .8rem);
+    letter-spacing: .02em;
+    line-height: 1.3;
   }
 
   .section-topline {
@@ -988,24 +1021,20 @@ body.effects-image-hover .project-page-shell .project-card.is-active {
   }
 
   .project-rail {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.25rem 1.25rem;
-    margin-bottom: 1.4rem;
-    overflow-x: visible;
+    gap: 1rem;
+    margin: .45rem 0 .9rem;
   }
 
   .rail-node {
-    min-height: 4.5rem;
-    padding: 0.8rem 0;
+    flex-basis: 8.8rem;
+    min-height: 44px;
+    padding: .65rem 0;
+    gap: .2rem .45rem;
   }
 
+  .rail-node-title { font-size: 1rem; }
   .rail-node-year {
     overflow-wrap: anywhere;
-  }
-
-  .project-grid {
-    grid-template-columns: 1fr;
   }
 
   .project-card img {
@@ -1023,8 +1052,10 @@ body.effects-image-hover .project-page-shell .project-card.is-active {
   }
 
   .view-link {
-    width: 100%;
+    flex: 1;
     min-width: 0;
+    padding: .6rem;
+    letter-spacing: .07em;
   }
 
   .project-footer {
@@ -1058,6 +1089,38 @@ body.effects-image-hover .project-page-shell .project-card.is-active {
 .project-cover-link { display: block; overflow: hidden; }
 .project-card h3 a:hover, .project-card h3 a:focus-visible { color: var(--olive-dark); }
 .project-card h3, .project-tag, .project-meta dd, .project-summary { overflow-wrap: anywhere; }
+.project-meta > [hidden] { display: none; }
+.project-intro-toggle,
+.project-browse-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 44px;
+  padding: .35rem .6rem;
+  color: var(--ink);
+  border: 1px solid currentColor;
+  background: transparent;
+  font: inherit;
+  font-size: .85rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+.project-intro-toggle { margin-top: .5rem; }
+.project-browse-link { margin-top: .5rem; }
+.project-browse-link:focus-visible, .project-intro-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.hero-description.is-collapsible:not(.is-expanded) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+@media (max-width: 640px) {
+  .project-grid { grid-template-columns: minmax(0, 1fr); }
+  .hero-description.is-collapsible:not(.is-expanded) { -webkit-line-clamp: 3; }
+  .showcase-count { display: none; }
+  .showcase-caption { grid-template-columns: minmax(0, 1fr) auto; }
+  .projects-hero .project-browse-link, .project-intro-toggle { margin: .2rem .5rem 0 0; padding: 0; font-size: .78rem; border: 0; text-decoration: underline; text-underline-offset: .25rem; }
+}
 #project-results { scroll-margin-top: 1rem; }
 .gallery-pagination {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;

@@ -27,6 +27,12 @@ function prepareSeed(){
  seed.settings.integrations.refreshSeconds=0;
  seed.settings.photographyView.defaultSort="latest";seed.settings.photographyView.defaultView="grid";
  seed.settings.cityContent.defaultFilter="all";
+ // The public seed no longer ships legacy city images. Keep the nine-record
+ // compatibility case independent of the current archive.
+ seed.settings.cityContent.photos=Array.from({length:9},(_,i)=>({
+  id:"legacy-city-"+i, title:"隔离城市作品 "+(i+1), image:sources[i%sources.length].image,
+  status:"Published",sortOrder:i+1
+ }));
 }
 async function ready(page){await page.waitForFunction(()=>window.cmsStore&&!document.querySelector("[data-cms-loading]"));await page.evaluate(async()=>{await cmsStore.ready;});}
 async function navigate(view){

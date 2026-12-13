@@ -106,7 +106,7 @@ async function run() {
   for (const context of [adminContext, publicContext]) { context.on("page", page => page.on("pageerror", error => pageErrors.push(error.message))); await context.route("**/*", route => new URL(route.request().url()).origin === base ? route.continue() : route.abort()); }
   admin = await adminContext.newPage(); front = await publicContext.newPage(); admin.setDefaultTimeout(12000); front.setDefaultTimeout(12000);
   await admin.goto(base + "/admin/index.html#projects"); await admin.locator("#loginUsername").fill("detail-viewer-test"); await admin.locator("#loginPassword").fill("isolated-detail-viewer-only"); await admin.getByRole("button", { name: "登录", exact: true }).click(); await admin.waitForFunction(() => document.querySelector("#viewTitle")?.textContent === "项目页");
-  samples = await admin.evaluate(() => [[1600, 1000, "HORIZONTAL"], [800, 1200, "PORTRAIT"], [900, 900, "SQUARE"]].map(([width, height, title]) => {
+  samples = await admin.evaluate(() => [[1600, 1000, "HORIZONTAL"], [800, 1200, "PORTRAIT"], [900, 900, "SQUARE"], [2400, 600, "PANORAMA"], [600, 2400, "TALL"]].map(([width, height, title]) => {
    const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height; const context = canvas.getContext("2d"); context.fillStyle = "#69725d"; context.fillRect(0, 0, width, height); context.fillStyle = "#e9dec3"; context.fillRect(0, 0, width, 30); context.fillRect(0, height - 30, width, 30); context.fillRect(0, 0, 30, height); context.fillRect(width - 30, 0, 30, height); context.strokeStyle = "#e9dec3"; context.lineWidth = 8; context.beginPath(); context.moveTo(30, 30); context.lineTo(width - 30, height - 30); context.moveTo(width - 30, 30); context.lineTo(30, height - 30); context.stroke(); context.fillStyle = "#10120f"; context.font = Math.floor(width / 12) + "px sans-serif"; context.textAlign = "center"; context.fillText(title, width / 2, height / 2); return canvas.toDataURL("image/png");
   }));
   for (let index = 0; index < 3; index++) seed.gallery[index].image = samples[index];
@@ -166,6 +166,24 @@ async function run() {
    await front.goForward(); await waitPage(2, 6); await currentViewer(expectedIds[6], 2); await front.keyboard.press("Escape");
    assert.equal(await front.locator('[data-project-photo][data-photo-index="6"]').evaluate(node => node === document.activeElement), true);
   });
+  await check("详情封面横竖方和极端比例保持构图，画框贴合且桌面手机无溢出", async () => {
+   for (const width of [1440, 1140, 700, 390, 320]) {
+    await front.setViewportSize({ width, height: width > 680 ? 1000 : 844 });
+    for (let index = 0; index < samples.length; index++) {
+     const next = structuredClone(seed); next.projects[6].coverImage = samples[index]; await replaceState(next); await open();
+     await front.locator("[data-project-detail-cover]").evaluate(node => node.decode());
+     const measured = await front.locator("[data-project-detail-cover]").evaluate(image => {
+      const box = image.getBoundingClientRect(), frame = image.parentElement.getBoundingClientRect(), style = getComputedStyle(image.parentElement);
+      return { ratio: box.width / box.height, natural: image.naturalWidth / image.naturalHeight, gap: frame.width - box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth), right: frame.right, left: frame.left, overflow: document.documentElement.scrollWidth > innerWidth + 1 };
+     });
+     assert.ok(Math.abs(measured.ratio / measured.natural - 1) < 0.01, "cover preserves full composition");
+     assert.ok(Math.abs(measured.gap) < 1.1, "frame follows photograph width without internal sidebars: " + JSON.stringify(measured));
+     assert.ok(measured.left >= -1 && measured.right <= width + 1 && !measured.overflow, "cover stays inside viewport");
+     if (width === 1140 && index < 3) await front.screenshot({ path: path.join(evidence, "封面适配_cover-fit_" + index + ".png"), fullPage: false });
+    }
+   }
+   await replaceState(seed); await front.setViewportSize({ width: 1440, height: 1000 });
+  });
   await check("03胶片框横竖方照片不裁切，真实品牌片名与长标题和resize适配", async () => {
    await replaceState(seed); await front.setViewportSize({ width: 1440, height: 1000 });
    for (const [index, shape] of [[0, "横幅_landscape"], [1, "竖幅_portrait"], [2, "方幅_square"]]) {
@@ -218,6 +236,47 @@ async function run() {
    errorMode = true; await front.goto(detailUrl(3)); await waitPage(3, 2); await front.locator('[data-project-photo][data-photo-index="13"]').click();
    await front.locator(S.error).waitFor({ state: "visible" }); assert.equal(await front.locator(S.image).isVisible(), false); assert.equal(await front.locator(S.loading).isVisible(), false); assert.equal(await front.locator(S.frame).getAttribute("aria-busy"), "false");
    await front.locator("[data-project-lightbox-prev]").click(); await currentViewer(expectedIds[12], 3); assert.equal(await front.locator(S.error).isVisible(), false); await front.keyboard.press("Escape");
+  });
+  await check("专题印样圈选使用公开图库ID，咨询上限只限制带入，放映只播放选中集合", async () => {
+   await replaceState(seed);
+   const L = selector => front.locator(selector);
+   const getFavorites = () => front.evaluate(() => JSON.parse(localStorage.getItem("wong.photography.favorites")));
+   await open();
+   await front.evaluate(id => localStorage.setItem("wong.photography.favorites", JSON.stringify([id, "unrelated"])), expectedIds[0]);
+   await front.reload(); await waitPage(1, 6);
+   await L("[data-proof-toggle]").click();
+   assert.equal(await L('[data-proof-pick="0"]').getAttribute("aria-pressed"), "true");
+   await L('[data-proof-pick="2"]').click();
+   const target = new URL(await L("[data-proof-enquire]").getAttribute("href"));
+   assert.equal(target.searchParams.get("project"), mainId);
+   assert.deepEqual(target.searchParams.getAll("work"), [expectedIds[0], expectedIds[2]]);
+   assert.deepEqual(await getFavorites(), [expectedIds[0], "unrelated", expectedIds[2]]);
+   await L("[data-proof-play]").click(); await imageReady(expectedIds[0]);
+   await front.keyboard.press("Space"); assert.equal(await L("[data-proof-pause]").innerText(), "Play");
+   await L("[data-proof-flip]").click(); assert.equal(await L("[data-proof-back]").isVisible(), true);
+   assert.ok((await L("[data-proof-back]").innerText()).includes(seed.projects[6].title));
+   await L("[data-proof-flip]").click();
+   await L("[data-proof-pause]").click(); await imageReady(expectedIds[2]);
+   assert.equal(await L("[data-project-lightbox-next]").isDisabled(), true);
+   assert.equal(await L("[data-proof-pause]").innerText(), "Replay");
+   await front.keyboard.press("Escape"); assert.equal(await L("[data-proof-play]").evaluate(el => el === document.activeElement), true);
+   for (const index of [1, 3, 4, 5]) await L('[data-proof-pick="' + index + '"]').click();
+   assert.equal(await L("[data-proof-enquire]").isVisible(), false);
+   assert.equal(await L("[data-proof-limit]").isVisible(), true);
+   await L('[data-proof-remove="3"]').click(); assert.equal(await L("[data-proof-enquire]").isVisible(), true);
+   await L("[data-proof-series]").click(); await imageReady(expectedIds[0]);
+   await front.keyboard.press("ArrowRight"); await imageReady(expectedIds[1]);
+   await front.keyboard.press("Escape");
+   const narrow = { width: 390, height: 844 };
+   await front.emulateMedia({ reducedMotion: "reduce" });
+   await front.setViewportSize(narrow);
+   assert.equal(await L("[data-proof-jump]").isVisible(), true);
+   assert.equal(await front.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+   await L("[data-proof-play]").click(); await imageReady(expectedIds[0]);
+   assert.equal(await L(S.image).evaluate(el => getComputedStyle(el).animationName), "none");
+   await L("[data-proof-flip]").click(); assert.equal(await L("[data-proof-back]").evaluate(el => getComputedStyle(el).animationName), "none");
+   await front.keyboard.press("Escape"); await front.emulateMedia({ reducedMotion: "no-preference" });
+   await front.setViewportSize({ width: 1440, height: 1000 });
   });
   assert.deepEqual(pageErrors, []);
  } finally {

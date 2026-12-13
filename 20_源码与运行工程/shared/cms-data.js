@@ -9,6 +9,43 @@
   let selectedMode;
   try { selectedMode = sessionStorage.getItem("wong.cms.mode"); } catch (_) {}
   const declaredMode = document.querySelector('meta[name="cms-mode"]')?.content;
+  // A preview is a read-only snapshot from the open editor, never a storage mode.
+  const isDraftPreview = new URL(location.href).searchParams.get("cms-preview") === "1";
+  let draft;
+  if (isDraftPreview) {
+    try {
+      if (window.parent !== window && window.parent.location.origin === location.origin) {
+        draft = window.parent.wongDraftPreview?.(window);
+      }
+    } catch (_) { /* Closed, stale or unrelated frame. */ }
+    if (!draft) {
+      delete document.documentElement.dataset.cmsPending;
+      const warning = document.createElement("p");
+      warning.setAttribute("role", "alert");
+      warning.textContent = "草稿预览已关闭，请从管理后台重新打开。";
+      document.body.replaceChildren(warning);
+      window.cmsStore = { isDraftPreview, ready: Promise.resolve(false) };
+      return;
+    }
+    document.documentElement.dataset.draftPreview = "true";
+    document.addEventListener("submit", event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    document.addEventListener("click", event => {
+      const link = event.target.closest("a[href]");
+      if (!link) return;
+      const url = new URL(link.href, location.href);
+      if (url.origin !== location.origin || !/^\/(?:$|(?:Home|about|Project|photography|Contact)\/(?:index\.html|detail\.html)?$)/i.test(url.pathname) ||
+          link.hasAttribute("download") || event.ctrlKey || event.metaKey || event.shiftKey) {
+        event.preventDefault();
+        return;
+      }
+      link.target = "_self";
+      url.searchParams.set("cms-preview", "1");
+      link.href = url.href;
+    }, true);
+  }
   const serverSite = declaredMode === "server";
   let browserPreview = false;
   try { browserPreview = sessionStorage.getItem("wong.cms.browser-preview") === "true"; } catch (_) {}
@@ -170,6 +207,7 @@
   }
 
   function loadState() {
+    if (draft) return normalizeState(draft);
     if (mode !== "local") {
       if (window.__CMS_ADMIN_STATE__) return normalizeState(window.__CMS_ADMIN_STATE__);
       if (window.__CMS_PUBLIC_STATE__) return normalizeState(window.__CMS_PUBLIC_STATE__);
@@ -185,6 +223,7 @@
   }
 
   function saveState(data) {
+    if (isDraftPreview) throw new Error("草稿预览不会保存内容。");
     const normalized = normalizeState(data);
     if (mode !== "local") window.__CMS_ADMIN_STATE__ = clone(normalized);
     else localStorage.setItem(DATA_KEY, JSON.stringify(normalized));
@@ -196,11 +235,18 @@
   const cmsStore = {
     key: DATA_KEY,
     mode,
+    isDraftPreview,
+    previewData(state) {
+      const data = getPublicDataFromState(normalizeState({ ...state, messages: [] }));
+      delete data.stats;
+      return clone(data);
+    },
     normalize: normalizeState,
     defaults: defaultCmsState,
     load: loadState,
     save: saveState,
     reset() {
+      if (isDraftPreview) return loadState();
       localStorage.removeItem(DATA_KEY);
       return normalizeState(defaultCmsState);
     },
@@ -351,6 +397,7 @@
 
   function timeoutSeconds() { return Math.max(3, Math.min(60, Number(loadState().settings.integrations?.timeoutSeconds) || 15)); }
   async function request(endpoint, options = {}) {
+    if (isDraftPreview) throw new Error("草稿预览不调用网站接口。");
     if (!String(endpoint).startsWith("/api/")) throw new Error("接口地址必须是本站 /api/ 路径。");
     const { timeoutMs, ...fetchOptions } = options;
     const duration = Number.isFinite(timeoutMs) ? Math.max(3000, Math.min(300000, timeoutMs)) : timeoutSeconds() * 1000;
@@ -361,7 +408,12 @@
       if (!response.ok) {
         const messages = { 400:"请检查填写内容。",401:"登录已过期，请重新登录；当前草稿仍保留。",403:"当前请求未获允许。",409:"网站已有更新，本次未覆盖。请先导出草稿，再重新读取网站内容。",413:"内容超出服务容量，请使用图片上传返回的地址。",415:"请选择 JPEG、PNG、WebP 或 GIF 图片。",429:"请求过于频繁，请稍后重试。",507:"免费图片空间不足，请先核对剩余空间。" };
         const error = new Error(messages[response.status] || "网站内容服务暂时不可用，请稍后重试。");
-        error.status = response.status; throw error;
+        error.status = response.status;
+        if (endpoint === "/api/contact" && response.headers.get("content-type")?.includes("application/json")) {
+          const details = await response.json().catch(() => null);
+          error.code = details?.code;
+        }
+        throw error;
       }
       const bytes = await response.arrayBuffer();
       return new Response(bytes.byteLength ? bytes : null, {status:response.status,headers:response.headers});
@@ -387,7 +439,7 @@
       try {
         const result = await (await request("/api/cms-status")).json();
         if (result.storage !== "cloud-d1-b2" || result.cloudOriginals !== true || !Number.isFinite(result.maxUploadBytes) || result.maxUploadBytes <= 0) throw new Error("unverified");
-        return cmsStore.imageStorage = { storage: result.storage, cloudOriginals: true, maxUploadBytes: Math.min(50000000, result.maxUploadBytes) };
+        return cmsStore.imageStorage = { storage: result.storage, cloudOriginals: true, webVariants: result.webVariants === true, maxUploadBytes: Math.min(50000000, result.maxUploadBytes) };
       } catch (_) {
         return cmsStore.imageStorage = { cloudOriginals: false, storage: "unverified", error: "暂时无法确认云端图片存储，请刷新后重试；照片尚未上传。" };
       }
@@ -424,7 +476,7 @@
       throw error;
     } finally { clearTimeout(timer); }
   }
-  async function uploadDerivative(image, longestSide, quality, limitBytes) {
+  async function uploadDerivative(image, longestSide, quality, limitBytes, fixedDimensions = false) {
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d");
     if (!context) throw new Error("当前浏览器无法生成网页图片，请更换浏览器后重试。");
@@ -446,6 +498,7 @@
         blob = await encode("image/jpeg");
       }
       if (["image/webp", "image/jpeg"].includes(blob.type) && blob.size > 0 && blob.size <= limitBytes) return blob;
+      if (fixedDimensions) break;
       scale *= .8;
     }
     throw new Error("这张照片无法生成合适大小的网页图片，请选择较小文件。");
@@ -570,6 +623,7 @@
     if (mode === "local") throw new Error("本地预览不会上传到云端。");
     if (imageUploadPending) throw new Error("正在上传另一张图片，请等它完成。");
     imageUploadPending = true;
+    cmsStore.lastUploadWarning = "";
     let sessionAttempted = false;
     try {
       if (mode === "server") {
@@ -584,30 +638,44 @@
       if (!globalThis.crypto?.subtle) throw new Error("当前浏览器不支持安全的图片校验，请更新浏览器后重试。");
       if (file.size > capability.maxUploadBytes) throw new Error("原图不得超过 " + Math.floor(capability.maxUploadBytes / 1000000) + " MB。");
       if (file.type === "image/gif" && file.size > 8000000) throw new Error("GIF 动画不得超过 8 MB，上传时会保留动画并生成网页副本。");
+      const originalMetadata = await imageDescriptor(file, file.name || "photo");
+      const recoveryKey = "wong.cms.upload-recovery.v1." + originalMetadata.sha256 + "." + originalMetadata.bytes;
+      let recovery;
+      try { recovery = JSON.parse(localStorage.getItem(recoveryKey) || "null"); }
+      catch (_) { throw new Error("无法读取上传恢复记录，请保留本站浏览器数据后重试。"); }
+      if (recovery && recovery.encoding && recovery.encoding !== "webp-display-v2") throw new Error("上传恢复记录的编码版本不受支持，请保留本站数据并核对，勿重新上传。");
       onProgress("正在生成网页展示图和缩略图…");
       const gifDisplay = file.type === "image/gif" ? await gifDisplayCopy(file) : null;
       const decoded = await decodeUploadImage(gifDisplay || file);
       let display, thumbnail;
+      const webVariants = [];
       try {
-        const preservePng = file.type === "image/png" && file.size <= 8000000 && Math.max(decoded.image.naturalWidth, decoded.image.naturalHeight) <= 2400;
-        display = gifDisplay || (preservePng ? await losslessPngDisplay(decoded.image) : await uploadDerivative(decoded.image, 2400, .82, 8000000));
+        // Older interrupted sessions must reproduce their original descriptors exactly.
+        const legacyEncoding = Boolean(recovery && !recovery.encoding);
+        const preservePng = legacyEncoding && file.type === "image/png" && file.size <= 8000000 && Math.max(decoded.image.naturalWidth, decoded.image.naturalHeight) <= 2400;
+        display = gifDisplay || (preservePng ? await losslessPngDisplay(decoded.image) : await uploadDerivative(decoded.image, 2400, legacyEncoding ? .82 : .86, 8000000));
         thumbnail = await uploadDerivative(decoded.image, 400, .75, 1000000);
+        if (!gifDisplay && capability.webVariants) {
+          try {
+            for (const size of [800, 1600]) {
+              const blob = await uploadDerivative(decoded.image, size, size === 800 ? .84 : .86, 2000000, true);
+              if (blob.type !== "image/webp") throw new Error("WebP编码不可用。");
+              webVariants.push({ size, blob, metadata: await imageDescriptor(blob) });
+            }
+          } catch (_) { cmsStore.lastUploadWarning = "照片会使用高清展示图，部分轻量副本待补齐；无需重新上传原图。"; }
+        }
       } finally { decoded.release(); }
       onProgress("正在校验原图和网页图片…");
       const metadata = {
-        original: await imageDescriptor(file, file.name || "photo"),
+        original: originalMetadata,
         display: await imageDescriptor(display),
         thumbnail: await imageDescriptor(thumbnail)
       };
       onProgress("正在检查云端剩余空间…");
       // Save the request ID before the first network write so a lost response is recoverable.
-      const recoveryKey = "wong.cms.upload-recovery.v1." + metadata.original.sha256 + "." + metadata.original.bytes;
-      let recovery;
-      try { recovery = JSON.parse(localStorage.getItem(recoveryKey) || "null"); }
-      catch (_) { throw new Error("无法读取上传恢复记录，请保留本站浏览器数据后重试。"); }
       if (recovery && (!new RegExp("^" + mediaIdPattern + "$", "i").test(recovery.id || "") || JSON.stringify(recovery.metadata) !== JSON.stringify(metadata))) throw new Error("此原图还有待确认的上传，请使用原文件与原浏览器恢复，勿重复创建上传。");
       if (!recovery) {
-        recovery = { id: crypto.randomUUID(), metadata };
+        recovery = { id: crypto.randomUUID(), metadata, encoding: "webp-display-v2" };
         try { localStorage.setItem(recoveryKey, JSON.stringify(recovery)); }
         catch (_) { throw new Error("无法保存上传恢复记录，请允许本站存储后重试；照片尚未上传。"); }
       }
@@ -642,6 +710,19 @@
       const publicPattern = new RegExp("^/media/" + session.id + "\\.(?:jpe?g|png|webp|gif)$", "i");
       const thumbnailPattern = new RegExp("^/media/" + session.id + "\\.thumb\\.(?:jpe?g|png|webp|gif)$", "i");
       if (result.id !== session.id || !publicPattern.test(result.url || "") || !thumbnailPattern.test(result.thumbnailUrl || "") || result.originalDownloadUrl !== "/api/admin/originals/" + session.id) throw new Error("云端图片保存结果无效，请先核对空间和作品。");
+      if (webVariants.length) {
+        try {
+          onProgress("正在保存轻量网页副本…");
+          const variantsPath = "/api/admin/media/" + session.id + "/web-variants";
+          const inventory = await (await request(variantsPath)).json();
+          if (inventory.sourceSha256 !== metadata.display.sha256) throw new Error("副本来源校验未通过。");
+          for (const variant of webVariants) {
+            if (inventory.variants?.some(item => item.size === variant.size && item.state === "ready" && item.sourceSha256 === metadata.display.sha256 && item.sha256 === variant.metadata.sha256)) continue;
+            const saved = await (await request(variantsPath + "/" + variant.size, { method: "POST", headers: { "Content-Type": "image/webp", "X-Photo-Source-Sha256": metadata.display.sha256, "X-Photo-Sha256": variant.metadata.sha256 }, body: variant.blob, timeoutMs: 180000 })).json();
+            if (saved.ready !== true || saved.sha256 !== variant.metadata.sha256) throw new Error("副本保存结果待确认。");
+          }
+        } catch (_) { cmsStore.lastUploadWarning = "照片已保存，部分轻量副本待补齐；浏览时会使用现有高清图，无需重新上传原图。"; }
+      }
       try { localStorage.removeItem(recoveryKey); } catch (_) {}
       onProgress("原图和网页图片已保存在云端。");
       return result.url;
@@ -665,6 +746,8 @@
   let pageLoading;
   let pageRenderTimer;
   let publicRevealed = false;
+  let retryPublicState;
+  let stateOnlineRecoveryUsed = false;
   function hasPendingForm() {
     return [...document.querySelectorAll("form")].some(form =>
       form.matches('[aria-busy="true"]') ||
@@ -688,7 +771,11 @@
       const label = document.createElement("span"); label.className = "cms-loading-label"; label.textContent = "WONG ARCHIVE";
       const text = document.createElement("p");
       const retry = document.createElement("button"); retry.type = "button"; retry.textContent = "刷新重试";
-      retry.addEventListener("click", () => { if (!hasPendingForm()) location.reload(); });
+      retry.addEventListener("click", () => {
+        if (loadingNotice?.dataset.state === "partial-error") cmsStore.retryFailedPhotos();
+        else if (retryPublicState) retryPublicState();
+        else if (!hasPendingForm()) location.reload();
+      });
       const dismiss = document.createElement("button"); dismiss.type = "button"; dismiss.className = "cms-loading-dismiss"; dismiss.textContent = "关闭提示";
       dismiss.addEventListener("click", () => { loadingNotice?.remove(); loadingNotice = null; });
       frame.append(label, text, retry, dismiss); loadingNotice.append(frame); document.body.append(loadingNotice);
@@ -697,6 +784,7 @@
     loadingNotice.setAttribute("role", failed ? "alert" : "status");
     loadingNotice.querySelector("p").textContent = message;
     loadingNotice.querySelector("button").hidden = !failed;
+    loadingNotice.querySelector("button").textContent = partial ? "重试未载入照片" : retryPublicState ? "重新载入内容" : "刷新重试";
     loadingNotice.querySelector(".cms-loading-dismiss").hidden = !partial;
   }
   function markLoading(message) {
@@ -725,24 +813,383 @@
     }
     return right > left && bottom > top;
   }
-  function waitForPhoto(image) {
-    image.loading = "eager";
-    return new Promise(resolve => {
-      let settled = false;
-      const finish = success => {
-        if (settled) return; settled = true; clearTimeout(timer);
-        image.removeEventListener("load", loaded); image.removeEventListener("error", failed); resolve(success);
-      };
-      const failed = () => finish(false);
-      const loaded = async () => {
-        if (!image.naturalWidth) return finish(false);
-        try { if (image.decode) await image.decode(); finish(image.naturalWidth > 0); } catch (_) { finish(false); }
-      };
-      const timer = setTimeout(failed, 15000);
-      image.addEventListener("load", loaded, { once: true }); image.addEventListener("error", failed, { once: true });
-      if (image.complete) void loaded();
+  const photoJobs = new WeakMap();
+  const failedPhotos = new Set();
+  const slowPhotos = new Set();
+  const photoQueue = [];
+  const runningPhotos = new Set();
+  const photoConcurrency = 3;
+  let photoOrder = 0, photoPumpPending = false;
+  const retryDelay = attempt => Math.min(1800, 650 * Math.max(1, attempt)) + Math.floor(Math.random() * 200);
+  const photoRetryDelay = attempt => Math.min(5000, 900 * 2 ** Math.min(3, Math.max(0, attempt - 1))) + Math.floor(Math.random() * 250);
+  function schedulePhotos() {
+    if (photoPumpPending) return;
+    photoPumpPending = true;
+    queueMicrotask(() => {
+      photoPumpPending = false;
+      for (const task of [...photoQueue, ...runningPhotos]) if (!task.valid()) { task.cancel(); task.invalid(); }
+      while (runningPhotos.size < photoConcurrency) {
+        const activeKeys = new Set([...runningPhotos].map(task => task.key));
+        const next = photoQueue.filter(task => !task.done && !activeKeys.has(task.key) && task.ready()).sort((a, b) => b.score() - a.score() || a.order - b.order)[0];
+        if (!next) break;
+        photoQueue.splice(photoQueue.indexOf(next), 1);
+        runningPhotos.add(next);
+        try { next.stop = next.start(next.finish); if (next.cancelled) next.stop?.(); }
+        catch (_) { next.cancel(); next.invalid(); }
+      }
     });
   }
+  function enqueuePhoto(options) {
+    const task = { ...options, order: photoOrder++, done: false, cancelled: false, stop: null };
+    task.finish = () => {
+      if (task.done) return;
+      task.done = true; runningPhotos.delete(task);
+      const index = photoQueue.indexOf(task); if (index >= 0) photoQueue.splice(index, 1);
+      schedulePhotos();
+    };
+    task.cancel = () => { if (task.done) return; task.cancelled = true; task.finish(); task.stop?.(); };
+    photoQueue.push(task); schedulePhotos();
+    return task;
+  }
+  function clearPhotoNotice() {
+    const failed = [...failedPhotos].some(image => image.isConnected && image.dataset.cmsPhotoError);
+    const slow = [...slowPhotos].some(image => image.isConnected && inViewport(image));
+    if (!failed && !slow && ["partial-error", "photo-retrying", "photo-slow"].includes(loadingNotice?.dataset.state)) { loadingNotice.remove(); loadingNotice = null; }
+  }
+  const nearPhotos = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+    for (const entry of entries) photoJobs.get(entry.target)?.setNear(entry.isIntersecting);
+    schedulePhotos();
+  }, { rootMargin: "200px" }) : null;
+  document.addEventListener("scroll", () => { schedulePhotos(); clearPhotoNotice(); }, { capture: true, passive: true });
+  function photoUrl(value) { return window.cmsPages.safeUrl(String(value || ""), true); }
+  const diagnosticFailures = new URL(location.href).searchParams.get("photo-diagnostics") === "1" ? [] : null;
+  if (diagnosticFailures) {
+    window.getPhotoLoadFailures = () => structuredClone(diagnosticFailures);
+  }
+  function recordPhotoFailure(url, reason, queuedAt, requestedAt, loadedAt) {
+    if (!diagnosticFailures) return;
+    const target = new URL(url);
+    if (target.origin !== location.origin || !/^\/media\/[a-f0-9-]{36}\.[a-z0-9.-]+$/i.test(target.pathname)) return;
+    const elapsed = (start, end) => end >= start && start > 0 ? Math.round(end - start) : null;
+    const timing = performance.getEntriesByName(url, "resource").filter(entry => entry.startTime >= requestedAt - 2).at(-1);
+    const stages = timing?.serverTiming?.filter(entry => ["photo-meta", "photo-cache", "request-id"].includes(entry.name)) || [];
+    diagnosticFailures.push({
+      at: new Date().toISOString(),
+      path: target.pathname,
+      reason,
+      queueMs: elapsed(queuedAt, requestedAt),
+      waitedMs: elapsed(requestedAt, performance.now()),
+      firstByteMs: elapsed(timing?.startTime, timing?.responseStart),
+      bodyMs: elapsed(timing?.responseStart, timing?.responseEnd),
+      postLoadMs: elapsed(loadedAt, performance.now()),
+      status: timing?.responseStatus || null,
+      server: stages.map(({ name, duration, description }) => ({
+        name, duration, ...(name === "request-id" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(description) ? { id: description } : {})
+      }))
+    });
+    if (diagnosticFailures.length > 30) diagnosticFailures.shift();
+  }
+  cmsStore.thumbnailFor = value => {
+    const source = photoUrl(typeof value === "string" ? value : value?.image || value?.url);
+    const explicit = typeof value === "object" && photoUrl(value?.thumbnailUrl || (typeof value?.thumbnail === "string" ? value.thumbnail : ""));
+    if (explicit) return explicit;
+    if (mode === "cloud" && source) try {
+      const url = new URL(source, location.href);
+      const match = /^\/media\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\.(?:jpe?g|png|webp|gif)$/i.exec(url.pathname);
+      if (url.origin === location.origin && match) { url.pathname = "/media/" + match[1] + ".thumb"; return url.href; }
+    } catch (_) {}
+    return source;
+  };
+  cmsStore.webPhotoFor = (value, element) => {
+    const source = photoUrl(value);
+    if (mode !== "cloud" || window.__CMS_WEB_VARIANTS__ !== true || !source) return source;
+    try {
+      const url = new URL(source, location.href);
+      const match = /^\/media\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\.(?:jpe?g|png|webp)$/i.exec(url.pathname);
+      if (url.origin !== location.origin || !match) return source;
+      const bounds = element?.getBoundingClientRect();
+      let edge = Math.max(bounds?.width || 0, bounds?.height || 0);
+      if (element?.naturalWidth && element?.naturalHeight && getComputedStyle(element).objectFit === "cover") {
+        const ratio = element.naturalWidth / element.naturalHeight;
+        edge = Math.max((bounds?.width || 0) * Math.max(1, 1 / ratio), (bounds?.height || 0) * Math.max(1, ratio));
+      }
+      edge *= Math.max(1, devicePixelRatio || 1);
+      if (edge > 1600) return source;
+      url.pathname = "/media/" + match[1] + ".web-" + (edge > 0 && edge <= 800 ? 800 : 1600) + ".webp";
+      return url.href;
+    } catch (_) { return source; }
+  };
+  function smallerPhotoUrl(value) {
+    if (mode !== "cloud" || window.__CMS_WEB_VARIANTS__ !== true) return "";
+    try {
+      const url = new URL(value, location.href);
+      if (url.origin !== location.origin) return "";
+      if (/\.web-1600\.webp$/i.test(url.pathname)) url.pathname = url.pathname.replace(/\.web-1600\.webp$/i, ".web-800.webp");
+      else if (/^\/media\/[a-f0-9-]{36}\.(?:jpe?g|png|webp)$/i.test(url.pathname)) url.pathname = url.pathname.replace(/\.(?:jpe?g|png|webp)$/i, ".web-1600.webp");
+      else return "";
+      return url.href;
+    } catch (_) { return ""; }
+  }
+  cmsStore.loadPhoto = (image, source, { lazy = false, priority = "auto", fallback = "", responsive = true, allowSmaller = responsive, anchor = image, isCurrent = () => true } = {}) => {
+    if (!image) return;
+    source = photoUrl(source); fallback = photoUrl(fallback);
+    const previous = photoJobs.get(image);
+    image.fetchPriority = priority;
+    if (source) image.dataset.cmsPhotoDisplay = fallback || source; else delete image.dataset.cmsPhotoDisplay;
+    if (previous && previous.source === source && previous.fallback === fallback && previous.responsive === responsive) { previous.priority = priority; if (!lazy) previous.start(true); return image; }
+    previous?.dispose();
+    image.removeAttribute("data-cms-lazy-src"); image.removeAttribute("data-cms-fallback");
+    image.removeAttribute("srcset"); image.removeAttribute("src");
+    for (const name of ["cmsPhotoError", "cmsPhotoUpgrading", "cmsPhotoDegraded", "cmsPhotoSlow", "cmsPhotoRetrying"]) delete image.dataset[name];
+    image.removeAttribute("aria-hidden");
+    if (!source) { delete image.dataset.cmsPhotoPending; image.removeAttribute("aria-busy"); photoJobs.delete(image); return image; }
+    image.dataset.cmsPhotoPending = "true"; image.setAttribute("aria-busy", "true");
+    image.decoding = "async";
+    let started = false, retryTimer, disposed = false, generation = 0, transfer;
+    let activeUrl = "", visibleUrl = "", upgradeUrl = "", requests = 0, status = "waiting", nearby = !lazy, eager = !lazy;
+    let onlineRecoveryUsed = false, allowUpgrade = true, hadTimeout = false, connectedOnce = image.isConnected || anchor?.isConnected;
+    let resolveResult;
+    const result = new Promise(resolve => { resolveResult = resolve; });
+    const attempted = new Map();
+    const current = () => {
+      const connected = image.isConnected || anchor?.isConnected;
+      if (connected) connectedOnce = true;
+      return !disposed && photoJobs.get(image) === job && isCurrent() && (!connectedOnce || connected);
+    };
+    const settle = success => { resolveResult?.({ success, src: visibleUrl || activeUrl }); resolveResult = null; };
+    const cancelRequest = () => { clearTimeout(retryTimer); retryTimer = null; transfer?.cancel(); transfer = null; slowPhotos.delete(image); delete image.dataset.cmsPhotoSlow; };
+    const reveal = () => {
+      failedPhotos.delete(image); slowPhotos.delete(image);
+      for (const name of ["cmsPhotoPending", "cmsPhotoError", "cmsPhotoRetrying", "cmsPhotoUpgrading", "cmsPhotoDegraded", "cmsPhotoSlow"]) delete image.dataset[name];
+      image.removeAttribute("aria-hidden"); image.removeAttribute("aria-busy"); clearPhotoNotice();
+    };
+    const failed = () => {
+      if (!current()) { job.dispose(); return; }
+      cancelRequest(); failedPhotos.add(image);
+      for (const name of ["cmsPhotoPending", "cmsPhotoRetrying", "cmsPhotoUpgrading"]) delete image.dataset[name];
+      image.removeAttribute("aria-busy");
+      if (visibleUrl) {
+        status = "degraded"; image.dataset.cmsPhotoDegraded = "true";
+        delete image.dataset.cmsPhotoError; image.removeAttribute("aria-hidden"); clearPhotoNotice(); settle(true); return;
+      }
+      status = "failed";
+      image.dataset.cmsPhotoError = "true"; image.setAttribute("aria-hidden", "true"); image.removeAttribute("aria-busy");
+      if (cloudPublicPage && image.isConnected && inViewport(image)) showLoadingNotice("部分照片暂未载入，可重试这些照片，页面内容会保留。", true, true);
+      settle(false);
+    };
+    const verifySize = (width = image.naturalWidth, height = image.naturalHeight, url = visibleUrl) => {
+      if (!current() || !visibleUrl || !["loaded", "degraded"].includes(status)) return;
+      const bounds = image.getBoundingClientRect(), density = Math.max(1, window.devicePixelRatio || 1);
+      const loadedUrl = new URL(url, location.href);
+      const webVariant = loadedUrl.origin === location.origin && /^\/media\/[a-f0-9-]{36}\.web-(800|1600)\.webp$/i.exec(loadedUrl.pathname);
+      // Variants never upscale: a shorter image has already reached the source's native size.
+      const atNativeSize = webVariant && Math.max(width, height) + 1 < Number(webVariant[1]);
+      if (allowUpgrade && !atNativeSize && bounds.width > 0 && bounds.height > 0
+        && (width + 1 < bounds.width * density || height + 1 < bounds.height * density)) {
+        requestNext();
+      }
+    };
+    const requestPhoto = (url, retry = false) => {
+      if (!current()) { job.dispose(); return false; }
+      const key = new URL(url, location.href).href;
+      const attempts = attempted.get(key) || 0;
+      if ((!retry && attempts) || attempts >= 2 || requests >= 5) return false;
+      cancelRequest(); activeUrl = key;
+      const requestGeneration = ++generation, upgrading = Boolean(visibleUrl);
+      if (upgrading) { upgradeUrl = key; image.dataset.cmsPhotoUpgrading = "true"; }
+      delete image.dataset.cmsPhotoError; image.removeAttribute("aria-hidden");
+      if (!upgrading) image.dataset.cmsPhotoPending = "true";
+      image.setAttribute("aria-busy", "true"); status = "queued";
+      const queuedAt = diagnosticFailures ? performance.now() : 0;
+      let ticket;
+      ticket = enqueuePhoto({
+        key,
+        valid: () => current() && generation === requestGeneration,
+        invalid: () => { if (current() && generation === requestGeneration) failed(); else if (!current()) job.dispose(); },
+        ready: () => upgrading ? inViewport(anchor) : eager || !lazy || nearby,
+        score: () => (upgrading ? 30 : inViewport(anchor) ? 300 : 100) + (job.priority === "high" ? 20 : job.priority === "low" ? -10 : 0),
+        start(release) {
+          attempted.set(key, attempts + 1); requests++; status = "loading";
+          const requestedAt = diagnosticFailures ? performance.now() : 0;
+          let loadedAt = 0;
+          // An upgrade loads separately, so failure cannot erase a decoded preview.
+          const target = upgrading ? new Image() : image;
+          target.decoding = "async"; target.fetchPriority = upgrading ? "low" : job.priority;
+          let softTimer, hardTimer, finished = false, decoding = false, committing = false, commitDecoding = false;
+          let commitLoaded, commitError;
+          const live = () => !finished && current() && generation === requestGeneration;
+          const cleanup = abort => {
+            clearTimeout(softTimer); clearTimeout(hardTimer);
+            target.removeEventListener("load", loaded); target.removeEventListener("error", error);
+            if (commitLoaded) image.removeEventListener("load", commitLoaded);
+            if (commitError) image.removeEventListener("error", commitError);
+            slowPhotos.delete(image); delete image.dataset.cmsPhotoSlow;
+            if (abort && committing && current() && generation === requestGeneration) image.src = visibleUrl;
+            if (abort || target !== image) target.removeAttribute("src");
+            clearPhotoNotice();
+          };
+          const finish = abort => {
+            if (finished) return;
+            finished = true; cleanup(abort); release(); if (transfer === ticket) transfer = null;
+          };
+          const abandon = () => { if (!finished) finish(true); if (!current()) job.dispose(); };
+          const accept = (width, height) => {
+            visibleUrl = key; status = "loaded"; reveal(); finish(false); settle(true);
+            verifySize(width, height, key);
+          };
+          const failAttempt = reason => recordPhotoFailure(key, reason, queuedAt, requestedAt, loadedAt);
+          commitError = () => { if (!live()) { abandon(); return; } failAttempt("display"); finish(true); failed(); };
+          commitLoaded = async () => {
+            if (!live()) { abandon(); return; }
+            if (commitDecoding || !image.naturalWidth || new URL(image.currentSrc || image.src, location.href).href !== key) return;
+            commitDecoding = true;
+            try { if (image.decode) await image.decode(); } catch (_) { if (!live()) { abandon(); return; } commitError(); return; }
+            if (!live()) { abandon(); return; }
+            accept(image.naturalWidth, image.naturalHeight);
+          };
+          const loaded = async () => {
+            if (!live()) { abandon(); return; }
+            if (decoding || !target.naturalWidth || new URL(target.currentSrc || target.src, location.href).href !== key) return;
+            decoding = true;
+            if (diagnosticFailures) loadedAt = performance.now();
+            try { if (target.decode) await target.decode(); } catch (_) { if (!live()) { abandon(); return; } if (!target.naturalWidth) { failAttempt("decode"); finish(true); recover("error"); return; } }
+            if (!live()) { abandon(); return; }
+            const width = target.naturalWidth, height = target.naturalHeight;
+            if (upgrading) {
+              // Keep the slot and preview until the visible element also
+              // accepts the decoded source; do not depend on cache reuse.
+              committing = true;
+              image.addEventListener("load", commitLoaded); image.addEventListener("error", commitError);
+              image.src = key;
+              if (image.complete && image.naturalWidth) void commitLoaded();
+            } else accept(width, height);
+          };
+          const error = () => { if (!live()) { abandon(); return; } failAttempt("load"); finish(true); recover("error"); };
+          target.addEventListener("load", loaded); target.addEventListener("error", error);
+          // Timers start only after a queue slot is acquired. Slow is not failure.
+          softTimer = setTimeout(() => {
+            if (!live()) { abandon(); return; }
+            // A slow successful image remains useful; do not start another
+            // optional resolution upgrade on this already constrained link.
+            allowUpgrade = false;
+            if (visibleUrl) return;
+            image.dataset.cmsPhotoSlow = "true"; slowPhotos.add(image);
+            if (cloudPublicPage && image.isConnected && inViewport(image) && ![...failedPhotos].some(photo => photo.isConnected && photo.dataset.cmsPhotoError)) {
+              showLoadingNotice("照片仍在加载，可继续浏览页面。", false, true);
+              if (loadingNotice) loadingNotice.dataset.state = "photo-slow";
+            }
+          }, 15000);
+          hardTimer = setTimeout(() => { if (!live()) { abandon(); return; } failAttempt("timeout"); finish(true); recover("timeout"); }, 30000);
+          target.loading = "eager";
+          if (retry && target === image) target.removeAttribute("src");
+          target.src = key;
+          if (target.complete && target.naturalWidth) void loaded();
+          return () => { if (!finished) { finished = true; cleanup(true); } };
+        }
+      });
+      transfer = ticket;
+      return true;
+    };
+    const requestNext = () => {
+      const display = fallback || source;
+      return (responsive && requestPhoto(cmsStore.webPhotoFor(display, image))) || requestPhoto(display);
+    };
+    const recover = reason => {
+      if (!current()) { job.dispose(); return; }
+      if (reason === "timeout") { hadTimeout = true; allowUpgrade = false; }
+      // Keep a successful current preview; optional clarity failure is local.
+      if (visibleUrl && reason === "timeout") return failed();
+      const smaller = reason === "timeout" && allowSmaller && smallerPhotoUrl(activeUrl);
+      const next = smaller && !attempted.has(smaller) ? smaller : (attempted.get(activeUrl) || 0) < 2 ? activeUrl : "";
+      if (next && requests < 5) {
+        status = "retrying"; image.dataset.cmsPhotoRetrying = "true";
+        retryTimer = setTimeout(() => {
+          if (!current()) { job.dispose(); return; }
+          if (!requestPhoto(next, true)) failed();
+        }, photoRetryDelay(requests));
+      } else if (!visibleUrl && reason === "error" && !(hadTimeout && allowSmaller) && requestNext()) return;
+      else failed();
+    };
+    const job = {
+      source, fallback, responsive, result, priority, verifySize,
+      setNear(value) { nearby = value; if (value) job.start(); schedulePhotos(); },
+      start(force = false) {
+        if (force) eager = true;
+        if (!current()) return;
+        if (started) { schedulePhotos(); return; }
+        started = true; image.loading = "eager";
+        requestPhoto(responsive ? cmsStore.webPhotoFor(source, image) : source);
+      },
+      retry({ online = false, delay = 0 } = {}) {
+        if (!current() || !["failed", "degraded"].includes(status) || (online && onlineRecoveryUsed)) return false;
+        if (online) onlineRecoveryUsed = true;
+        status = "retrying"; requests = 0; attempted.clear(); allowUpgrade = true; hadTimeout = false;
+        delete image.dataset.cmsPhotoError; image.removeAttribute("aria-hidden");
+        if (!visibleUrl) image.dataset.cmsPhotoPending = "true";
+        image.dataset.cmsPhotoRetrying = "true"; image.setAttribute("aria-busy", "true");
+        retryTimer = setTimeout(() => { if (!requestPhoto(visibleUrl && upgradeUrl ? upgradeUrl : responsive ? cmsStore.webPhotoFor(source, image) : source, true)) failed(); }, delay);
+        return true;
+      },
+      dispose() {
+        disposed = true; ++generation; cancelRequest(); failedPhotos.delete(image); nearPhotos?.unobserve(image);
+        delete image.dataset.cmsPhotoUpgrading; settle(false); clearPhotoNotice();
+      }
+    };
+    photoJobs.set(image, job);
+    if (lazy && nearPhotos) { image.loading = "lazy"; nearPhotos.observe(image); } else job.start();
+    return image;
+  };
+  cmsStore.preloadPhoto = async (source, { fallback = "", anchor, priority = "auto", isCurrent = () => true } = {}) => {
+    if (!isCurrent() || !photoUrl(source)) return { success: false, src: "" };
+    const image = new Image();
+    cmsStore.loadPhoto(image, source, { fallback, responsive: false, allowSmaller: true, anchor: anchor || image, priority, isCurrent });
+    const job = photoJobs.get(image);
+    const result = await job.result;
+    job.dispose(); photoJobs.delete(image); image.removeAttribute("src");
+    return isCurrent() ? result : { success: false, src: result.src };
+  };
+  cmsStore.retryFailedPhotos = ({ online = false } = {}) => {
+    let count = 0;
+    for (const image of failedPhotos) {
+      if (!image.isConnected || !inViewport(image)) continue;
+      if (photoJobs.get(image)?.retry({ online, delay: 350 * count })) count++;
+    }
+    if (count) {
+      showLoadingNotice("正在重试未载入照片，页面内容会保留…", false, true);
+      if (loadingNotice) loadingNotice.dataset.state = "photo-retrying";
+    }
+    window.dispatchEvent(new CustomEvent("wong:photoretry", { detail: { online } }));
+    return count;
+  };
+  let onlineRetryTimer;
+  window.addEventListener("online", () => {
+    clearTimeout(onlineRetryTimer);
+    onlineRetryTimer = setTimeout(() => {
+      if (retryPublicState && !stateOnlineRecoveryUsed && retryPublicState()) stateOnlineRecoveryUsed = true;
+      cmsStore.retryFailedPhotos({ online: true });
+    }, 650);
+  });
+  let photoResizeFrame;
+  window.addEventListener("resize", () => {
+    cancelAnimationFrame(photoResizeFrame);
+    photoResizeFrame = requestAnimationFrame(() => {
+      for (const image of document.querySelectorAll("main img")) void photoJobs.get(image)?.verifySize();
+      schedulePhotos();
+    });
+  }, { passive: true });
+  function scanDeferredPhotos(root) {
+    const images = root.matches?.("img[data-cms-lazy-src]") ? [root] : [...root.querySelectorAll?.("img[data-cms-lazy-src]") || []];
+    for (const image of images) cmsStore.loadPhoto(image, image.dataset.cmsLazySrc, { lazy: true, priority: image.getAttribute("fetchpriority") || "auto", fallback: image.dataset.cmsFallback });
+  }
+  new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === "attributes") scanDeferredPhotos(record.target);
+      for (const node of record.addedNodes) if (node.nodeType === 1) scanDeferredPhotos(node);
+      for (const node of record.removedNodes) if (node.nodeType === 1 && !node.isConnected) {
+        for (const image of node.matches("img") ? [node] : node.querySelectorAll("img")) { photoJobs.get(image)?.dispose(); photoJobs.delete(image); }
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-cms-lazy-src"] });
   cmsStore.finishLoading = (renderJob) => {
     if (!photoLoadingPage) return Promise.resolve(true);
     if (pageLoading) return pageLoading;
@@ -750,30 +1197,12 @@
     pageLoading = (async () => {
       try {
         if (document.readyState === "loading") await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
-        const showcaseFailed = Boolean(renderJob && inViewport(renderJob.element) && (await renderJob.ready) === false);
-        let photoFailed = showcaseFailed;
-        await new Promise(resolve => requestAnimationFrame(resolve));
-        const images = [...document.querySelectorAll("main img[src]")].filter(inViewport);
-        const results = await Promise.all(images.map(waitForPhoto));
-        results.forEach((success, index) => {
-          if (!success) {
-            photoFailed = true;
-            const image = images[index]; image.dataset.cmsPhotoError = "true"; image.setAttribute("aria-hidden", "true");
-            const recover = async () => {
-              try {
-                if (image.decode) await image.decode();
-                if (!image.naturalWidth) return;
-                delete image.dataset.cmsPhotoError; image.removeAttribute("aria-hidden");
-                if (!showcaseFailed && !document.querySelector("main img[data-cms-photo-error]") && loadingNotice?.dataset.state === "partial-error") { loadingNotice.remove(); loadingNotice = null; }
-              } catch (_) {}
-            };
-            image.addEventListener("load", recover, { once: true });
-            if (image.complete && image.naturalWidth) void recover();
-          }
-        });
+        scanDeferredPhotos(document);
         revealPublicPage();
-        if (photoFailed) showLoadingNotice("部分照片暂时无法加载，可刷新重试。", true, true);
-        return !photoFailed;
+        if (renderJob?.ready) Promise.resolve(renderJob.ready).then(success => {
+          if (success === false && inViewport(renderJob.element)) showLoadingNotice("部分照片暂时无法加载，可刷新重试。", true, true);
+        }).catch(() => {});
+        return true;
       } catch (_) {
         showLoadingNotice("照片暂时无法加载，请检查网络后重试。", true); return false;
       }
@@ -781,21 +1210,92 @@
     return pageLoading;
   };
 
+  function publicStateDocument(text) {
+    const values = {};
+    let rest = text.trim();
+    while (rest) {
+      const assignment = /^window\.(__CMS_PUBLIC_VERSION__|__CMS_WEB_VARIANTS__|__CMS_PUBLIC_STATE__)\s*=\s*/.exec(rest);
+      if (!assignment || Object.hasOwn(values, assignment[1])) throw new Error("invalid state");
+      rest = rest.slice(assignment[0].length);
+      let end;
+      if (assignment[1] === "__CMS_PUBLIC_STATE__") {
+        if (rest[0] !== "{") throw new Error("invalid state");
+        let depth = 0, quoted = false, escaped = false;
+        for (let index = 0; index < rest.length; index++) {
+          const character = rest[index];
+          if (quoted) {
+            if (escaped) escaped = false;
+            else if (character === "\\") escaped = true;
+            else if (character === '"') quoted = false;
+          } else if (character === '"') quoted = true;
+          else if (character === "{" || character === "[") depth++;
+          else if (character === "}" || character === "]") { if (--depth === 0) { end = index + 1; break; } }
+        }
+      } else end = /^(?:true|false|\d+)/.exec(rest)?.[0].length;
+      if (!end) throw new Error("invalid state");
+      values[assignment[1]] = JSON.parse(rest.slice(0, end));
+      rest = rest.slice(end).trim();
+      if (rest[0] !== ";") throw new Error("invalid state");
+      rest = rest.slice(1).trim();
+    }
+    if (!values.__CMS_PUBLIC_STATE__ || !Number.isSafeInteger(values.__CMS_PUBLIC_VERSION__) || values.__CMS_PUBLIC_VERSION__ < 0
+      || (Object.hasOwn(values, "__CMS_WEB_VARIANTS__") && typeof values.__CMS_WEB_VARIANTS__ !== "boolean")) throw new Error("invalid state");
+    return values;
+  }
+  function waitForPublicState() {
+    return new Promise(resolve => {
+      let attempts = 0, active = false, retryTimer, generation = 0;
+      const attempt = async () => {
+        if (active) return false;
+        active = true; attempts++;
+        const token = ++generation, controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        let permanent = false;
+        try {
+          // Fetch data rather than execute a late script from an expired attempt.
+          const response = await fetch("/api/public-state.js", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+          permanent = [400, 401, 403, 404, 410].includes(response.status);
+          if (!response.ok) throw new Error("state unavailable");
+          const values = publicStateDocument(await response.text());
+          if (token !== generation) return;
+          if (controller.signal.aborted) throw new Error("state timeout");
+          window.__CMS_PUBLIC_STATE__ = values.__CMS_PUBLIC_STATE__;
+          window.__CMS_PUBLIC_VERSION__ = values.__CMS_PUBLIC_VERSION__;
+          window.__CMS_WEB_VARIANTS__ = values.__CMS_WEB_VARIANTS__ === true;
+          retryPublicState = null; resolve();
+        } catch (_) {
+          if (token !== generation) return;
+          if (!permanent && attempts < 3) {
+            markLoading("内容连接较慢，正在重试…");
+            retryTimer = setTimeout(() => { retryTimer = null; void attempt(); }, retryDelay(attempts));
+          } else {
+            retryPublicState = () => {
+              if (active || retryTimer) return false;
+              attempts = 0; markLoading("正在重新载入内容…"); void attempt(); return true;
+            };
+            showLoadingNotice("内容暂未载入，可以重试；导航仍可使用。", true);
+          }
+        } finally { clearTimeout(timer); active = false; }
+      };
+      void attempt();
+    });
+  }
+
   cmsStore.ready = (async () => {
+    if (isDraftPreview) {
+      document.querySelectorAll("form [type=submit]").forEach(button => {
+        button.disabled = true;
+        button.title = "预览中无法提交";
+      });
+      return true;
+    }
     if (mode === "local" || /\/(admin|backendContact|backendMessages|backendProject)(\/|$)/i.test(location.pathname)) return true;
     const loadingMain=document.querySelector("main");
     if(loadingMain){loadingMain.dataset.cmsLoading="true";loadingMain.setAttribute("inert","");}
     if (cloudPublicPage) markLoading("正在载入影像…");
     if (!window.__CMS_PUBLIC_STATE__) {
       try {
-        await new Promise((resolve,reject) => {
-          const script = document.createElement("script");
-          const timer = setTimeout(() => { script.remove(); reject(new Error("timeout")); }, 15000);
-          script.src = "/api/public-state.js";
-          script.onload = () => { clearTimeout(timer); resolve(); };
-          script.onerror = () => { clearTimeout(timer); reject(new Error("load")); };
-          document.head.append(script);
-        });
+        await waitForPublicState();
         if (!window.__CMS_PUBLIC_STATE__) throw new Error("invalid state");
       } catch (_) {
         if (cloudPublicPage) { showLoadingNotice("内容暂时无法加载，请稍后刷新重试。", true); return false; }
@@ -805,11 +1305,15 @@
         return false;
       }
     }
-    const refresh = mode === "cloud" ? 10 : Math.max(10, Number(loadState().settings.integrations?.refreshSeconds) || 30);
+    const configuredRefresh = Number(loadState().settings.integrations?.refreshSeconds);
+    const refresh = Number.isFinite(configuredRefresh) && configuredRefresh > 0 ? Math.max(10, configuredRefresh) : 30;
+    let lastVersionCheck = -Infinity;
     let checkingVersion = false;
     let reloadPending = false;
     async function checkVersion() {
       if (document.hidden || checkingVersion || reloadPending || hasPendingForm()) return;
+      if (performance.now() - lastVersionCheck < 2500) return;
+      lastVersionCheck = performance.now();
       // Preserve a visitor's unfinished form while another editor publishes.
       checkingVersion = true;
       try {
@@ -825,10 +1329,22 @@
         }
       } catch (_) {} finally { checkingVersion = false; }
     }
-    if (Number(loadState().settings.integrations?.refreshSeconds) !== 0) setInterval(checkVersion, refresh * 1000);
+    let versionTimer;
+    function scheduleVersionCheck() {
+      clearTimeout(versionTimer);
+      if (configuredRefresh === 0 || document.hidden) return;
+      versionTimer = setTimeout(async () => {
+        await checkVersion();
+        scheduleVersionCheck();
+      }, refresh * 1000);
+    }
+    scheduleVersionCheck();
     window.addEventListener("focus", checkVersion);
     window.addEventListener("pageshow", checkVersion);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) void checkVersion(); });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void checkVersion();
+      scheduleVersionCheck();
+    });
     return true;
   })();
 

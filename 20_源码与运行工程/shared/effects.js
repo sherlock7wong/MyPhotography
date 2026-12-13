@@ -380,7 +380,7 @@
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "fx-open-photo";
-    trigger.textContent = "查看大图 ↗";
+    trigger.textContent = "View large ↗";
     trigger.setAttribute("aria-haspopup", "dialog");
     source.insertAdjacentElement("afterend", trigger);
     const dialog = document.createElement("dialog");
@@ -393,9 +393,16 @@
     const caption = dialog.querySelector("figcaption");
     const count = dialog.querySelector(".photo-lightbox__count");
     const close = dialog.querySelector(".photo-lightbox__close");
+    close.textContent = "Close ×";
+    close.setAttribute("aria-label", "Close photo");
+    dialog.setAttribute("aria-label", "Photo viewer");
+    dialog.querySelector(".photo-lightbox__prev").setAttribute("aria-label", "Previous photo");
+    dialog.querySelector(".photo-lightbox__next").setAttribute("aria-label", "Next photo");
     const figure = dialog.querySelector(".photo-lightbox__figure");
     let filmFrame;
     let filmTitle;
+    let verso;
+    let flip;
     if (document.querySelector("main#photography")) {
       dialog.dataset.photoFrame = "film";
       filmFrame = document.createElement("div");
@@ -410,79 +417,97 @@
       filmTitle.className = "photo-lightbox__film-title";
       filmTitle.setAttribute("aria-hidden", "true");
       filmFrame.append(brandMark, filmTitle);
+      verso = document.createElement("div");
+      verso.className = "photo-lightbox__verso";
+      verso.hidden = true;
+      filmFrame.append(verso);
+      flip = document.createElement("button");
+      flip.type = "button";
+      flip.className = "photo-lightbox__flip";
+      dialog.querySelector(".photo-lightbox__controls").append(flip);
+      flip.addEventListener("click", () => showBack(verso.hidden));
     }
     let items = [];
     let index = 0;
     let openingFocus;
+    let originImage;
+    let openingIndex;
     let animation;
     let request = 0;
     let closing = false;
 
+    function showBack(back) {
+      if (!verso) return;
+      verso.hidden = !back;
+      image.hidden = back;
+      flip.textContent = back ? "See front" : "See back";
+      flip.setAttribute("aria-pressed", String(back));
+      if (back) {
+        animation?.cancel();
+        if (enabled("lightbox")) verso.animate(
+          [{ opacity: .5, transform: "perspective(700px) rotateY(-14deg)" }, { opacity: 1, transform: "none" }],
+          { duration: 220, easing: "ease-out" }
+        );
+      }
+    }
     prepareDetailImage = () => {
       trigger.hidden = effects.lightbox === false;
       source.classList.toggle("fx-expandable", effects.lightbox !== false);
     };
-    function collect() {
+    function collect(card) {
       const nodes = Array.from(document.querySelectorAll(".gallery-grid .photo-card-image img,.photo-grid .photo-image img"));
       const seen = new Set();
       items = nodes.map((node) => ({
         id: node.closest(".photo-card")?.dataset.photoId,
-        src: node.currentSrc || node.src,
+        src: node.dataset.cmsPhotoDisplay || node.dataset.cmsFallback || node.currentSrc || node.src,
         alt: node.alt,
         title: node.closest(".photo-card")?.querySelector(".photo-card-title,.photo-title")?.textContent || node.alt
-      })).filter((item) => !seen.has(item.src) && seen.add(item.src));
-      const src = source.currentSrc || source.src;
-      const selectedId = document.querySelector(".photo-card.is-active")?.dataset.photoId;
+      })).filter((item) => {
+        const key = item.id || item.src;
+        return item.src && !seen.has(key) && seen.add(key);
+      });
+      const src = source.dataset.cmsPhotoDisplay || source.currentSrc || source.src;
+      const selectedId = (card || document.querySelector(".photo-card.is-active"))?.dataset.photoId;
       index = items.findIndex((item) => selectedId ? item.id === selectedId : item.src === src);
+      if (card) return index >= 0;
       if (index < 0) { items.unshift({ src, alt: source.alt, title: source.alt }); index = 0; }
       else items[index] = { ...items[index], src, alt: source.alt };
+      return true;
     }
     function render() {
       const item = items[index];
-      image.src = item.src;
+      if (window.cmsStore?.loadPhoto) window.cmsStore.loadPhoto(image, item.src, { priority: "high", responsive: false });
+      else image.src = item.src;
       image.alt = item.alt || item.title;
       caption.textContent = item.title;
       if (filmTitle) filmTitle.textContent = "Photography / " + item.title;
-      fitFilmFrame();
+      if (verso) {
+        const title = document.createElement("strong");
+        title.textContent = item.title;
+        const record = document.createElement("small");
+        record.textContent = "Photography / " + (index + 1) + " of " + items.length;
+        verso.replaceChildren(title, record);
+        showBack(false);
+      }
       count.textContent = (index + 1) + " / " + items.length;
       dialog.querySelector(".photo-lightbox__prev").disabled = items.length < 2;
       dialog.querySelector(".photo-lightbox__next").disabled = items.length < 2;
     }
-    function fitFilmFrame() {
-      if (!filmFrame || !dialog.open || !image.naturalWidth || !image.naturalHeight) return;
-      const rect = figure.getBoundingClientRect();
-      const frameStyle = getComputedStyle(filmFrame);
-      const value = key => parseFloat(frameStyle[key]) || 0;
-      const insetX = value("paddingLeft") + value("paddingRight") + value("borderLeftWidth") + value("borderRightWidth");
-      const insetY = value("paddingTop") + value("paddingBottom") + value("borderTopWidth") + value("borderBottomWidth");
-      const gap = parseFloat(getComputedStyle(figure).rowGap) || 0;
-      const width = Math.max(1, rect.width - insetX);
-      const height = Math.max(1, rect.height - caption.getBoundingClientRect().height - gap - insetY);
-      const ratio = Math.min(width / image.naturalWidth, height / image.naturalHeight);
-      filmFrame.style.width = Math.floor(image.naturalWidth * ratio + insetX) + "px";
-      filmFrame.style.height = Math.floor(image.naturalHeight * ratio + insetY) + "px";
-    }
     if (filmFrame) {
-      image.addEventListener("load", fitFilmFrame);
       addEventListener("resize", () => {
         if (!dialog.open) return;
         animation?.cancel();
-        requestAnimationFrame(fitFilmFrame);
       });
-      if ("ResizeObserver" in window) {
-        const filmLayoutObserver = new ResizeObserver(fitFilmFrame);
-        filmLayoutObserver.observe(figure);
-        filmLayoutObserver.observe(caption);
-      }
     }
-    function fittedImageRect() {
-      const rect = image.getBoundingClientRect();
-      const ratio = Math.min(rect.width / (image.naturalWidth || 1), rect.height / (image.naturalHeight || 1));
-      const width = image.naturalWidth * ratio;
-      const height = image.naturalHeight * ratio;
+    function fittedImageRect(node = image) {
+      const rect = node.getBoundingClientRect();
+      if (getComputedStyle(node).objectFit !== "contain") return rect;
+      const ratio = Math.min(rect.width / (node.naturalWidth || 1), rect.height / (node.naturalHeight || 1));
+      const width = node.naturalWidth * ratio;
+      const height = node.naturalHeight * ratio;
       return { left: rect.left + (rect.width - width) / 2, top: rect.top + (rect.height - height) / 2, width, height };
     }
-    async function morph(from, to) {
+    async function morph(from, to, duration) {
       animation?.cancel();
       if (!enabled("lightbox") || !from.width || !to.width) return;
       const clone = document.createElement("img");
@@ -496,7 +521,7 @@
       const current = clone.animate([
         { left: from.left + "px", top: from.top + "px", width: from.width + "px", height: from.height + "px", borderRadius: "6px" },
         { left: to.left + "px", top: to.top + "px", width: to.width + "px", height: to.height + "px", borderRadius: "2px" }
-      ], { duration: motion?.duration || 620, easing: "cubic-bezier(.22,.8,.2,1)", fill: "both" });
+      ], { duration, easing: "cubic-bezier(.22,.8,.2,1)", fill: "both" });
       animation = current;
       try { await current.finished; } catch (_) {}
       clone.remove();
@@ -505,29 +530,36 @@
         animation = null;
       }
     }
-    async function open() {
-      if (effects.lightbox === false || panel.hidden || dialog.open) return;
+    const compactLightbox = matchMedia("(max-width: 760px)");
+    async function open(card) {
+      if (effects.lightbox === false || (!card && panel.hidden) || dialog.open || !collect(card)) return;
       const token = ++request;
-      collect();
+      const origin = card?.querySelector("img") || source;
+      const focus = card || document.activeElement;
       render();
       try { await image.decode(); } catch (_) {}
-      if (token !== request || !source.isConnected || panel.hidden || effects.lightbox === false) return;
-      const from = source.getBoundingClientRect();
-      openingFocus = document.activeElement;
+      if (token !== request || !origin.isConnected || (!card && panel.hidden) || effects.lightbox === false) return;
+      const from = fittedImageRect(origin);
+      originImage = origin;
+      openingIndex = index;
+      openingFocus = focus;
       dialog.showModal();
-      fitFilmFrame();
       body.classList.add("has-photo-lightbox");
       close.focus({ preventScroll: true });
       await new Promise(requestAnimationFrame);
-      if (dialog.open && token === request) morph(from, fittedImageRect());
+      if (dialog.open && token === request && enabled("lightbox")) {
+        if (compactLightbox.matches) dialog.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 180 });
+        else morph(from, fittedImageRect(), 280);
+      }
       resetPointer();
     }
     async function hide() {
       if (!dialog.open || closing) return;
       closing = true;
       ++request;
-      const samePhoto = (source.currentSrc || source.src) === (image.currentSrc || image.src) && !panel.hidden;
-      if (samePhoto) await morph(fittedImageRect(), source.getBoundingClientRect());
+      const originRect = originImage && fittedImageRect(originImage);
+      const samePhoto = !image.hidden && index === openingIndex && originImage?.isConnected && originRect.width && !compactLightbox.matches;
+      if (samePhoto) await morph(fittedImageRect(), originRect, 180);
       else if (enabled("lightbox")) await dialog.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180 }).finished.catch(() => {});
       dialog.close();
       closing = false;
@@ -536,12 +568,19 @@
       if (closing || !items.length) return;
       ++request;
       animation?.cancel();
+      image.getAnimations().forEach(fade => fade.cancel());
       index = (index + direction + items.length) % items.length;
       render();
-      if (enabled("lightbox")) image.animate([{ opacity: 0.25, translate: (direction * 12) + "px 0" }, { opacity: 1, translate: "0 0" }], { duration: 280, easing: "ease-out" });
+      if (enabled("lightbox")) image.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
     }
-    trigger.addEventListener("click", open);
-    source.addEventListener("click", open);
+    trigger.addEventListener("click", () => open());
+    source.addEventListener("click", () => open());
+    document.addEventListener("wong:open-gallery-photo", event => {
+      const card = event.target.closest(".gallery-grid .photo-card");
+      if (!card || effects.lightbox === false || !card.querySelector("img")) return;
+      event.preventDefault();
+      open(card);
+    });
     close.addEventListener("click", hide);
     dialog.querySelector(".photo-lightbox__prev").addEventListener("click", () => move(-1));
     dialog.querySelector(".photo-lightbox__next").addEventListener("click", () => move(1));
@@ -558,8 +597,12 @@
     dialog.addEventListener("close", () => {
       ++request;
       animation?.cancel();
+      window.cmsStore?.loadPhoto?.(image, "");
       body.classList.remove("has-photo-lightbox");
-      openingFocus?.isConnected && openingFocus.focus({ preventScroll: true });
+      const replacement = openingFocus?.dataset.photoId && document.querySelector(
+        '.gallery-grid .photo-card[data-photo-id="' + CSS.escape(openingFocus.dataset.photoId) + '"]'
+      );
+      (openingFocus?.isConnected ? openingFocus : replacement)?.focus({ preventScroll: true });
     });
     addEventListener("wong:motionchange", () => {
       prepareDetailImage();
@@ -575,7 +618,8 @@
     panel.className = "fx-preferences";
     panel.dataset.fxUi = "";
     panel.innerHTML = '<summary>动效设置</summary><div class="fx-preferences__body"><label>动效强度<select data-motion-intensity><option value="quiet">安静</option><option value="standard">标准</option><option value="immersive">沉浸</option></select></label><label>页面转场<select data-motion-transition><option value="shared">照片连续</option><option value="iris">光圈展开</option><option value="curtain">幕布揭示</option></select></label><label class="fx-preferences__reduce"><input type="checkbox" data-motion-reduce />减少动态</label><p data-motion-status></p></div>';
-    body.appendChild(panel);
+    const header = document.querySelector(".site-header, .project-header");
+    if (header) header.insertAdjacentElement("afterend", panel); else body.appendChild(panel);
     const intensity = panel.querySelector("[data-motion-intensity]");
     const transition = panel.querySelector("[data-motion-transition]");
     const reduce = panel.querySelector("[data-motion-reduce]");
@@ -586,7 +630,7 @@
       transition.value = preferences.transition;
       reduce.checked = preferences.reduce;
       reduce.disabled = motion.systemReduced;
-      status.textContent = motion.systemReduced ? "已遵循系统的减少动态设置。" : preferences.reduce ? "已关闭移动、转场与尾迹。" : "选择会保存在当前浏览器。";
+      status.textContent = motion.systemReduced ? "已遵循系统的减少动态设置。" : preferences.reduce ? "已关闭移动、转场与尾迹。" : window.cmsStore?.isDraftPreview ? "此处设置仅用于本次预览。" : "选择会保存在当前浏览器。";
     };
     intensity.addEventListener("change", () => motion.setPreferences({ intensity: intensity.value }));
     transition.addEventListener("change", () => motion.setPreferences({ transition: transition.value }));
@@ -605,6 +649,59 @@
     body.appendChild(link);
   }
 
+  function setupCompactHeader() {
+    const header = document.querySelector(".site-header, .project-header");
+    const nav = header?.querySelector(".main-nav");
+    if (!nav) return;
+    const toggle = document.createElement("button");
+    const sheet = document.createElement("div");
+    sheet.id = "archive-menu";
+    sheet.className = "archive-menu";
+    toggle.className = "archive-menu-toggle";
+    toggle.type = "button";
+    toggle.setAttribute("aria-controls", sheet.id);
+    toggle.setAttribute("aria-label", "Menu");
+    toggle.innerHTML = '<span aria-hidden="true"></span>';
+    header.classList.add("has-archive-menu");
+    header.append(toggle, sheet);
+    // Retain the live CMS navigation, focus order and motion controls on resize.
+    const slots = [nav, document.querySelector(".fx-preferences"), document.querySelector(".admin-access-link")]
+      .filter(Boolean).map(node => {
+        const marker = document.createComment("menu");
+        node.before(marker);
+        return { node, marker };
+      });
+    const compact = matchMedia("(max-width: 760px)");
+    function setOpen(open) {
+      sheet.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      if (!open) sheet.querySelector("details")?.removeAttribute("open");
+    }
+    function layout() {
+      setOpen(false);
+      for (const { node, marker } of slots) {
+        if (compact.matches) sheet.append(node);
+        else marker.after(node);
+      }
+    }
+    toggle.addEventListener("click", () => setOpen(sheet.hidden));
+    header.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !sheet.hidden) {
+        event.preventDefault();
+        setOpen(false);
+        toggle.focus({ preventScroll: true });
+      }
+    });
+    function dismiss(event) {
+      if (!sheet.hidden && !header.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    sheet.addEventListener("click", event => { if (event.target.closest("a")) setOpen(false); });
+    compact.addEventListener("change", layout);
+    layout();
+  }
+
   motion?.applySettings(effects);
   applySettings();
   addEventListener("wong:motionchange", applySettings);
@@ -612,11 +709,12 @@
   setupAtmosphere();
   setupPointer();
   setupInteractions();
-  setupNavigation();
+  if (!window.cmsStore?.isDraftPreview) setupNavigation();
   setupFeaturedDrag();
   setupLightbox();
   setupPreferences();
-  setupAdminAccess();
+  if (!window.cmsStore?.isDraftPreview) setupAdminAccess();
+  setupCompactHeader();
   setupReveal();
   finePointer.addEventListener("change", applySettings);
   addEventListener("focus", () => {
